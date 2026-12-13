@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { barPosition, DEFAULT_SETTINGS, formOrder, minimumRepeats, player, type PlaySettings } from './audio/engine'
+import { barPosition, DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
 import { composing, moveIndex, searchNavigation, searchResultIndex, useDialogFocus, useMenuKeys } from './components/keyboard'
 import { effectiveTempo, resolveStyle } from './audio/engine'
 import { AccountSettings } from './components/AccountSettings'
@@ -366,13 +366,12 @@ export default function App() {
     setLoop(null)
     if (player.playing) player.stop()
   }, [song?.id, song?.music])
-  const minimum = minimumRepeats(ps.playing ? ps.v : null)
+  // The current performance may need an extra pass to reach its ending after Reset.
+  const playingRepeats = ps.playing && player.song?.id === song?.id ? player.settings.repeats : undefined
   const settings: PlaySettings = useMemo(() => {
     const saved = songSettings(song, songPrefs, prefs.play)
-    // Reset can shorten this performance without changing the next one's defaults.
-    const repeats = saved.repeats ? Math.max(saved.repeats, minimum) : 0
-    return { ...prefs.play, ...saved, repeats, loop }
-  }, [prefs.play, songPrefs, song, minimum, loop])
+    return { ...prefs.play, ...saved, repeats: playingRepeats ?? saved.repeats, loop }
+  }, [prefs.play, songPrefs, song, playingRepeats, loop])
 
   const resetSettings = (s: Song) => {
     const before = getState().user.songPrefs[s.id]
@@ -396,8 +395,8 @@ export default function App() {
     (patch: Partial<PlaySettings>, rebuild: boolean) => {
       if (!song) return
       // fewer choruses than already played (or leaving "until stopped" late): this chorus becomes the last
-      const minimum = minimumRepeats(player.playing ? player.last : null)
-      if (patch.repeats && patch.repeats < minimum) patch = { ...patch, repeats: minimum }
+      const at = player.playing ? player.last : null
+      if (patch.repeats && at && at.order >= 0 && !at.loop && patch.repeats < at.chorus + 1) patch = { ...patch, repeats: at.chorus + 1 }
       const songKeys = ['tempo', 'transpose', 'style', 'repeats'] as const
       const sp: Record<string, unknown> = {}
       const gp: Partial<PlaySettings> = {}
@@ -758,7 +757,12 @@ export default function App() {
     input?.focus()
     input?.select()
   }
+  // Switching between sidebar and inline search can unmount the input without blur.
+  const searchRef = useCallback((input: HTMLInputElement | null) => {
+    if (!input) setSearchIndex(null)
+  }, [])
   const searchProps = {
+    ref: searchRef,
     value: query,
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       setQuery(e.target.value)

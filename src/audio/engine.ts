@@ -110,12 +110,6 @@ export interface Visual {
   trade?: boolean // trading fours: the drums play this bar alone
 }
 
-// A shorter arrangement can end after the current chorus, but not before it.
-// Zero means endless playback and a loop counts its own passes.
-export function minimumRepeats(at: Visual | null) {
-  return at && at.order >= 0 && !at.loop ? at.chorus + 1 : 1
-}
-
 export interface Performance {
   events: Ev[]
   visuals: Visual[]
@@ -1230,12 +1224,31 @@ export class Player {
     }
   }
 
+  // The last chorus can jump to a coda, skipping bars in the regular form.
+  // Don't turn the current pass into an ending (or vice versa) after that jump.
+  private resumeRepeats(requested: number) {
+    const at = this.last
+    if (!at || at.loop || at.order < 0) return requested
+    const pass = at.chorus + 1
+    const repeats = requested ? Math.max(requested, pass) : 0
+    const wasLast = this.settings.repeats === pass
+    if (!this.perf || wasLast === (repeats === pass)) return repeats
+    const { measures } = this.perf
+    const head = expandForm(measures, { first: true, last: false })
+    const middle = expandForm(measures, { first: false, last: false })
+    const offset = at.order - (at.chorus ? head.length + (at.chorus - 1) * middle.length : 0)
+    const ending = expandForm(measures, { first: !at.chorus, last: true })
+    const regular = at.chorus ? middle : head
+    if (ending[offset] === regular[offset]) return repeats
+    return wasLast ? pass : pass + 1
+  }
+
   /** restart from the current position with new settings */
   restart(song: Song, s: PlaySettings, patch: Partial<PlaySettings>) {
     if (!this.playing) return
     const last = this.last
-    const minimum = minimumRepeats(last)
-    if (s.repeats && s.repeats < minimum) s = { ...s, repeats: minimum }
+    const repeats = this.resumeRepeats(s.repeats)
+    if (repeats !== s.repeats) s = { ...s, repeats }
     // A manual tempo becomes the new starting point, even many passes into a ramp.
     // Resume this bar so crossing a loop boundary cannot immediately add another step.
     const rebase = patch.tempo !== undefined && s.practiceTempo > 0
