@@ -32,6 +32,23 @@ test('practice tempo input edits the currently heard tempo', () => {
   }
   expect(effectiveTempo({ ...song, bpm: -120 }, { ...DEFAULT_SETTINGS, tempo: -100 })).toBeGreaterThan(0)
 })
+test('resetting repeats during a later chorus finishes it without changing the next play', () => {
+  const chart = byTitle('Afro Blue')
+  const defaults = { ...DEFAULT_SETTINGS, repeats: 3, countIn: 'off' as const, intro: false }
+  const fourth = buildPerformance(chart, { ...defaults, repeats: 4 }).visuals.find((v) => v.chorus === 3)!
+  const player = new Player()
+  player.playing = true
+  player.last = fourth
+  let resumed: Visual[] = []
+  player.play = async (_, next, start) => {
+    resumed = buildPerformance(chart, next, start).visuals
+  }
+  player.restart(chart, defaults, { repeats: 3, tempo: 0 })
+  expect(resumed[0]?.chorus).toBe(3)
+  expect(resumed.at(-1)?.chorus).toBe(3)
+  expect(defaults.repeats).toBe(3)
+})
+
 test('a practice edit on a single-bar chorus stays in the selected key and tempo', () => {
   const chart = { ...song, music: '[C   Z' }
   const s = { ...DEFAULT_SETTINGS, practiceTranspose: 2, practiceTempo: 10, countIn: 'off' as const }

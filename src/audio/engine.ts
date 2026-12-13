@@ -110,6 +110,12 @@ export interface Visual {
   trade?: boolean // trading fours: the drums play this bar alone
 }
 
+// A shorter arrangement can end after the current chorus, but not before it.
+// Zero means endless playback and a loop counts its own passes.
+export function minimumRepeats(at: Visual | null) {
+  return at && at.order >= 0 && !at.loop ? at.chorus + 1 : 1
+}
+
 export interface Performance {
   events: Ev[]
   visuals: Visual[]
@@ -1228,6 +1234,8 @@ export class Player {
   restart(song: Song, s: PlaySettings, patch: Partial<PlaySettings>) {
     if (!this.playing) return
     const last = this.last
+    const minimum = minimumRepeats(last)
+    if (s.repeats && s.repeats < minimum) s = { ...s, repeats: minimum }
     // A manual tempo becomes the new starting point, even many passes into a ramp.
     // Resume this bar so crossing a loop boundary cannot immediately add another step.
     const rebase = patch.tempo !== undefined && s.practiceTempo > 0

@@ -433,6 +433,9 @@ svg {
   background: none;
   padding: 0;
 }
+.chart-toolbar {
+  container-type: inline-size;
+}
 .btn-icon.song-reset {
   display: flex;
   width: auto;
@@ -440,8 +443,9 @@ svg {
   padding-inline: 8px;
   font-size: 13px;
 }
-@media (max-width: 480px) {
+@container (max-width: 400px) {
   .song-reset span { display: none; }
+  .chart-toolbar .btn-icon { max-width: 40px; }
 }
 .btn-icon.on {
   color: var(--text);

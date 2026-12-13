@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { barPosition, DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
+import { barPosition, DEFAULT_SETTINGS, formOrder, minimumRepeats, player, type PlaySettings } from './audio/engine'
 import { composing, moveIndex, searchNavigation, searchResultIndex, useDialogFocus, useMenuKeys } from './components/keyboard'
 import { effectiveTempo, resolveStyle } from './audio/engine'
 import { AccountSettings } from './components/AccountSettings'
@@ -366,14 +366,13 @@ export default function App() {
     setLoop(null)
     if (player.playing) player.stop()
   }, [song?.id, song?.music])
-  const settings: PlaySettings = useMemo(
-    () => ({
-      ...prefs.play,
-      ...songSettings(song, songPrefs, prefs.play),
-      loop,
-    }),
-    [prefs.play, songPrefs, song, loop],
-  )
+  const minimum = minimumRepeats(ps.playing ? ps.v : null)
+  const settings: PlaySettings = useMemo(() => {
+    const saved = songSettings(song, songPrefs, prefs.play)
+    // Reset can shorten this performance without changing the next one's defaults.
+    const repeats = saved.repeats ? Math.max(saved.repeats, minimum) : 0
+    return { ...prefs.play, ...saved, repeats, loop }
+  }, [prefs.play, songPrefs, song, minimum, loop])
 
   const resetSettings = (s: Song) => {
     const before = getState().user.songPrefs[s.id]
@@ -397,8 +396,8 @@ export default function App() {
     (patch: Partial<PlaySettings>, rebuild: boolean) => {
       if (!song) return
       // fewer choruses than already played (or leaving "until stopped" late): this chorus becomes the last
-      const at = player.playing ? player.last : null
-      if (patch.repeats && at && at.order >= 0 && !at.loop && patch.repeats < at.chorus + 1) patch = { ...patch, repeats: at.chorus + 1 }
+      const minimum = minimumRepeats(player.playing ? player.last : null)
+      if (patch.repeats && patch.repeats < minimum) patch = { ...patch, repeats: minimum }
       const songKeys = ['tempo', 'transpose', 'style', 'repeats'] as const
       const sp: Record<string, unknown> = {}
       const gp: Partial<PlaySettings> = {}
