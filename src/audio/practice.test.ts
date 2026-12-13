@@ -54,6 +54,20 @@ test('resetting late in a song keeps the current bar and reaches the ending', ()
   }
 })
 
+test('reset and undo finish a coda already in progress instead of jumping back', () => {
+  const chart = byTitle('Affirmation')
+  const player = new Player()
+  player.playing = true
+  player.song = chart
+  player.settings = { ...DEFAULT_SETTINGS, repeats: 1, intro: false, countIn: 'off' }
+  player.perf = buildPerformance(chart, player.settings)
+  player.last = player.perf.visuals.find((v) => v.measure === 30)!
+  const resumed: number[] = []
+  player.play = async (_, next, start) => { resumed.push(buildPerformance(chart, next, start).visuals[0].measure) }
+  for (const repeats of [3, 0]) player.resetSongSettings({ ...player.settings, repeats })
+  expect(resumed).toEqual([31, 31])
+})
+
 test('explicit repeat changes during the coda can extend playback or make it endless', () => {
   const chart = byTitle('Affirmation')
   const player = new Player()

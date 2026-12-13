@@ -1229,10 +1229,17 @@ export class Player {
     if (!this.playing || !this.song) return
     const at = this.last
     let repeats = patch.repeats
-    if (repeats && at && !at.loop && at.order >= 0 && repeats <= at.chorus + 1) {
-      repeats = at.chorus + 1
-      // A coda can skip the bar we're playing. Finish this pass, then take the ending.
-      if (this.perf && playOrder(this.perf.measures, repeats)[at.order]?.measure !== at.measure) repeats++
+    if (at && !at.loop && at.order >= 0) {
+      const pass = at.chorus + 1
+      if (repeats) repeats = Math.max(repeats, pass)
+      const wasLast = this.settings.repeats === pass
+      const nowLast = repeats === pass
+      // After a coda jump, switching between regular and final forms would skip
+      // the current bar. Finish the ending, or keep one more pass to reach it.
+      if (this.perf && wasLast !== nowLast) {
+        const order = playOrder(this.perf.measures, nowLast ? pass : pass + 1)
+        if (order[at.order]?.measure !== at.measure) repeats = wasLast ? pass : pass + 1
+      }
     }
     this.restart(this.song, { ...this.settings, ...patch, repeats }, patch)
   }
