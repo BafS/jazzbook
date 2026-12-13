@@ -1224,31 +1224,23 @@ export class Player {
     }
   }
 
-  // The last chorus can jump to a coda, skipping bars in the regular form.
-  // Don't turn the current pass into an ending (or vice versa) after that jump.
-  private resumeRepeats(requested: number) {
+  /** Apply Reset/Undo to the current take without changing its form mid-chorus. */
+  resetSongSettings(patch: Pick<PlaySettings, 'tempo' | 'transpose' | 'style' | 'repeats'>) {
+    if (!this.playing || !this.song) return
     const at = this.last
-    if (!at || at.loop || at.order < 0) return requested
-    const pass = at.chorus + 1
-    const repeats = requested ? Math.max(requested, pass) : 0
-    const wasLast = this.settings.repeats === pass
-    if (!this.perf || wasLast === (repeats === pass)) return repeats
-    const { measures } = this.perf
-    const head = expandForm(measures, { first: true, last: false })
-    const middle = expandForm(measures, { first: false, last: false })
-    const offset = at.order - (at.chorus ? head.length + (at.chorus - 1) * middle.length : 0)
-    const ending = expandForm(measures, { first: !at.chorus, last: true })
-    const regular = at.chorus ? middle : head
-    if (ending[offset] === regular[offset]) return repeats
-    return wasLast ? pass : pass + 1
+    let repeats = patch.repeats
+    if (repeats && at && !at.loop && at.order >= 0 && repeats <= at.chorus + 1) {
+      repeats = at.chorus + 1
+      // A coda can skip the bar we're playing. Finish this pass, then take the ending.
+      if (this.perf && playOrder(this.perf.measures, repeats)[at.order]?.measure !== at.measure) repeats++
+    }
+    this.restart(this.song, { ...this.settings, ...patch, repeats }, patch)
   }
 
   /** restart from the current position with new settings */
   restart(song: Song, s: PlaySettings, patch: Partial<PlaySettings>) {
     if (!this.playing) return
     const last = this.last
-    const repeats = this.resumeRepeats(s.repeats)
-    if (repeats !== s.repeats) s = { ...s, repeats }
     // A manual tempo becomes the new starting point, even many passes into a ramp.
     // Resume this bar so crossing a loop boundary cannot immediately add another step.
     const rebase = patch.tempo !== undefined && s.practiceTempo > 0

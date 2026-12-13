@@ -379,8 +379,7 @@ export default function App() {
     const refreshPlayer = () => {
       if (!player.playing || player.song?.id !== s.id) return
       const { user, prefs } = getState()
-      const patch = songSettings(player.song, user.songPrefs[s.id], prefs.play)
-      player.restart(player.song, { ...player.settings, ...patch }, patch)
+      player.resetSongSettings(songSettings(player.song, user.songPrefs[s.id], prefs.play))
     }
     resetSongPrefs(s.id)
     refreshPlayer()
