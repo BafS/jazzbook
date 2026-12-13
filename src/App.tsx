@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom'
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { barPosition, DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
-import { composing, moveIndex, searchNavigation, useDialogFocus, useMenuKeys } from './components/keyboard'
+import { composing, moveIndex, searchNavigation, searchResultIndex, useDialogFocus, useMenuKeys } from './components/keyboard'
 import { effectiveTempo, resolveStyle } from './audio/engine'
 import { AccountSettings } from './components/AccountSettings'
 import { ChartView } from './components/ChartView'
@@ -38,6 +38,7 @@ import {
   movePlaylistSong,
   removeFromPlaylist,
   renamePlaylist,
+  resetSongPrefs,
   restorePlaylist,
   restoreSong,
   revertSong,
@@ -54,6 +55,7 @@ import {
   useStore,
   type AppPrefs,
   type Playlist,
+  type SongPrefs,
 } from './state/store'
 
 type ListId = 'all' | 'viewed' | 'imported' | 'edited' | 'mine' | 'favorites' | 'trash' | `pl:${string}`
@@ -130,6 +132,15 @@ const OLD_BUILTIN: [name: string, now: string | null][] = [
 const DIAGRAM_MODES = ['off', 'piano', 'guitar', 'ukulele', 'live'] as const
 const DIAGRAM_LABELS = { off: 'Off', piano: 'Piano', guitar: 'Guitar', ukulele: 'Ukulele', live: 'Live voicing' }
 
+function songSettings(song: Song | undefined, saved: SongPrefs | undefined, play: PlaySettings) {
+  return {
+    tempo: saved?.tempo ?? 0,
+    transpose: saved?.transpose ?? song?.transpose ?? 0,
+    style: saved?.style ?? '',
+    repeats: saved?.repeats ?? (song?.repeats || play.repeats || 3),
+  }
+}
+
 export default function App() {
   const ready = useStore((s) => s.ready)
   const loadError = useStore((s) => s.loadError)
@@ -143,6 +154,8 @@ export default function App() {
   const currentRoute = useRef(route)
   currentRoute.current = route
   const [query, setQuery] = useState('')
+  // Browsing matches must not change the chart or interrupt a playing song.
+  const [searchIndex, setSearchIndex] = useState<number | null>(null)
   const queryRef = useRef(query)
   queryRef.current = query
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -331,6 +344,7 @@ export default function App() {
     setMulti(new Set())
     setAnchor(null)
     setCursor(null)
+    setSearchIndex(null)
   }, [route.list])
   // and holds only songs on screen: a search (or a removal) that hides picked songs drops them,
   // so the bar, the menu, drag and Backspace never act on songs you can't see
@@ -355,14 +369,29 @@ export default function App() {
   const settings: PlaySettings = useMemo(
     () => ({
       ...prefs.play,
-      tempo: songPrefs?.tempo ?? 0,
-      transpose: songPrefs?.transpose ?? song?.transpose ?? 0,
-      style: songPrefs?.style ?? '',
-      repeats: songPrefs?.repeats ?? (song?.repeats || prefs.play.repeats || 3),
+      ...songSettings(song, songPrefs, prefs.play),
       loop,
     }),
-    [prefs.play, songPrefs, song?.repeats, song?.transpose, loop],
+    [prefs.play, songPrefs, song, loop],
   )
+
+  const resetSettings = (s: Song) => {
+    const before = getState().user.songPrefs[s.id]
+    if (!before) return
+    const refreshPlayer = () => {
+      if (!player.playing || player.song?.id !== s.id) return
+      const { user, prefs } = getState()
+      const patch = songSettings(player.song, user.songPrefs[s.id], prefs.play)
+      player.restart(player.song, { ...player.settings, ...patch }, patch)
+    }
+    resetSongPrefs(s.id)
+    refreshPlayer()
+    setToast(`Reset settings for “${s.title}”`, () => {
+      // Keep any fresh adjustments made while Undo was showing.
+      setSongPrefs(s.id, { ...before, ...getState().user.songPrefs[s.id] })
+      refreshPlayer()
+    })
+  }
 
   const changeSettings = useCallback(
     (patch: Partial<PlaySettings>, rebuild: boolean) => {
@@ -556,7 +585,8 @@ export default function App() {
         },
       },
     )
-    if (s.id.startsWith('b') && user.songs[s.id]) items.push({ label: 'Revert to Original', action: () => revertSong(s.id) })
+    if (user.songPrefs[s.id]) items.push({ label: 'Reset Song Settings', action: () => resetSettings(s) })
+    if (s.id.startsWith('b') && user.songs[s.id]) items.push({ label: 'Revert Chart to Original', action: () => revertSong(s.id) })
     items.push({ label: 'Copy Share Link', action: () => copyShare([s]), sep: true })
     if (toolbar)
       items.push(
@@ -695,6 +725,9 @@ export default function App() {
     : !wide && !song ? cursor : route.song
   const index = visibleList.findIndex((s) => s.id === activeId)
   const active = visibleList[index]
+  const resultIndex = searchResultIndex(searchIndex, index, visibleList.length)
+  const searchTarget = visibleList[resultIndex]
+  const focusChart = () => document.querySelector<HTMLElement>('.chart-pane .chart-title')?.focus()
   const focusList = () => document.getElementById('song-results')?.focus({ preventScroll: true })
   const returning = useRef(false)
   const backToList = () => {
@@ -730,14 +763,16 @@ export default function App() {
     value: query,
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       setQuery(e.target.value)
+      setSearchIndex(e.target.value.trim() ? 0 : null)
       setCursor(null)
       setAnchor(null)
     },
     onFocus: () => setLibraryHidden(false),
+    onBlur: () => setSearchIndex(null),
     'aria-label': 'Search songs',
     'aria-keyshortcuts': '/ Control+f Meta+f Control+k Meta+k',
     'aria-controls': showList ? 'song-results' : undefined,
-    'aria-activedescendant': showList && active ? `song-${active.id}` : undefined,
+    'aria-activedescendant': showList && searchTarget ? `song-${searchTarget.id}` : undefined,
   }
 
   const onShortcut = useEffectEvent((e: KeyboardEvent) => {
@@ -761,8 +796,11 @@ export default function App() {
     }
     if (key === 'Escape') {
       if (e.repeat) return
-      if (search && query) setQuery('')
-      else if (overlay) closeOverlay()
+      if (search && query) {
+        setQuery('')
+        setSearchIndex(null)
+      } else if (overlay) closeOverlay()
+      else if (search && song) focusChart()
       else if (search) focusList()
       else if (multi.size) setMulti(new Set())
       else if (loop) onClearSelection()
@@ -809,11 +847,14 @@ export default function App() {
     if (t.closest('.pl-about, .pane-resizer, .nav-item:not(.ghost)')) return
     if ((search || list) && key === 'Enter') {
       e.preventDefault()
-      const target = active ?? visibleList[0]
+      const target = search ? searchTarget : active ?? visibleList[0]
       if (!target || e.repeat) return
-      if (overlay) flushSync(closeOverlay)
-      pickSong(target.id, { toggle: false, range: false })
-      if (wide) focusList()
+      flushSync(() => {
+        closeOverlay()
+        setSearchIndex(null)
+        pickSong(target.id, { toggle: false, range: false })
+      })
+      focusChart()
       return
     }
     if (list && (key === 'ContextMenu' || (e.shiftKey && key === 'F10'))) {
@@ -831,9 +872,18 @@ export default function App() {
       if (e.shiftKey && !list) return
       const body = document.getElementById('song-results')
       const rows = body ? Math.max(1, Math.floor(body.clientHeight / Number(body.dataset.rowHeight)) - 1) : 1
-      const next = moveIndex(key === 'ArrowLeft' ? 'ArrowUp' : key === 'ArrowRight' ? 'ArrowDown' : key, index, visibleList.length, rows, !e.shiftKey)
+      const from = search && searchIndex !== null ? resultIndex : index
+      const next = moveIndex(key === 'ArrowLeft' ? 'ArrowUp' : key === 'ArrowRight' ? 'ArrowDown' : key, from, visibleList.length, rows, !e.shiftKey)
       e.preventDefault()
       if (next === null) return
+      if (search) {
+        if (overlay) {
+          flushSync(closeOverlay)
+          document.querySelector<HTMLInputElement>('.library .search input')?.focus()
+        }
+        setSearchIndex(next)
+        return
+      }
       const id = visibleList[next].id
       // Home/End can target the current song after a manual scroll.
       if (next === index) document.getElementById(`song-${id}`)?.scrollIntoView({ block: 'nearest' })
@@ -848,11 +898,7 @@ export default function App() {
       setAnchor(id)
       if (multi.size) setMulti(new Set())
       if ((wide || song) && route.song !== id) go({ song: id }, true)
-      if (!search && body) focusList()
-      if (search && overlay) {
-        flushSync(closeOverlay)
-        document.querySelector<HTMLInputElement>('.library .search input')?.focus()
-      }
+      if (body && !t.matches('.chart-title')) focusList()
       return
     }
     if ((key === 'Backspace' || key === 'Delete') && userPl && !e.shiftKey && !e.repeat && (list || t === document.body)) {
@@ -1355,6 +1401,7 @@ export default function App() {
             sort={currentList.sorted ? prefs.sort : null}
             onSort={(k) => setPrefs((p) => ({ ...p, sort: { key: k, dir: prefs.sort.key === k ? ((-prefs.sort.dir) as 1 | -1) : 1 } }))}
             selected={active?.id ?? null}
+            highlighted={searchIndex === null ? -1 : resultIndex}
             multi={multi}
             onSelect={pickSong}
             onContext={songMenu}
@@ -1430,6 +1477,14 @@ export default function App() {
               </button>
             )}
             <span className="grow" />
+            {songPrefs && (
+              <button className="btn-icon song-reset" aria-label="Reset song settings" title="Reset tempo, key, repeats and style for this song" onClick={() => resetSettings(song)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M3 4v6h6M3.5 10a9 9 0 1 1 2 8" />
+                </svg>
+                <span>Reset</span>
+              </button>
+            )}
             <div className="tool-group">
               <button
                 className={`btn-icon${user.playlists.some((p) => p.songs.includes(song.id)) ? ' on' : ''}`}
@@ -1707,8 +1762,9 @@ function KeyboardHelp({ onClose }: { onClose: () => void }) {
   const groups = [
     ['Library', [
       ['Search songs', '/', cmd + ' F', cmd + ' K'],
-      ['Previous or next result', '↑', '↓'],
-      ['Open result and leave search', 'Enter'],
+      ['Highlight a result in search', '↑', '↓'],
+      ['Open highlighted song', 'Enter'],
+      ['Previous or next song outside search', '↑', '↓'],
       ['Jump in the song list', 'Home', 'End', 'PgUp', 'PgDn'],
       ['Song actions', 'Shift F10'],
       ['Clear search, selection or loop', 'Esc'],

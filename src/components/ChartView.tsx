@@ -399,7 +399,7 @@ export function ChartView({ song, transpose, notation, showAlt, spelling = 'auto
       {(!rowRange || rowRange[0] === 0) && (
         <header className="chart-head">
           <div className="chart-style">{styleLabel ? `(${styleLabel})` : ''}</div>
-          <h1 className="chart-title">{song.title}</h1>
+          <h1 className="chart-title" tabIndex={-1}>{song.title}</h1>
           <div className="chart-composer">{song.composer}</div>
           <div className="chart-key">Key of {prettyKey(key)}</div>
         </header>

@@ -14,6 +14,14 @@ export function moveIndex(key: string, index: number, count: number, page = 1, w
   }
 }
 
+// A fresh query starts at row zero, even when the open chart also matches.
+// Without a search highlight, Enter keeps the current selection if visible.
+export function searchResultIndex(highlight: number | null, selected: number, count: number) {
+  const index = highlight ?? selected
+  if (!count) return -1
+  return index >= 0 && index < count ? index : 0
+}
+
 // Search owns text editing keys, including Shift+arrow and Home/End.
 // Only unmodified result navigation belongs to the library.
 export function searchNavigation(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>) {
