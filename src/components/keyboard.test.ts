@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { moveIndex, searchNavigation } from './keyboard'
+import { moveIndex, searchNavigation, searchResultIndex } from './keyboard'
 
 describe('library keyboard navigation', () => {
   const plain = { ctrlKey: false, altKey: false, metaKey: false, shiftKey: false }
@@ -12,6 +12,15 @@ describe('library keyboard navigation', () => {
     for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End', '/', ' ', 'f', 'Backspace']) {
       expect(searchNavigation({ ...plain, key })).toBe(false)
     }
+  })
+
+  test('Enter opens the highlighted match, not a previously opened chart', () => {
+    expect(searchResultIndex(0, 1, 2)).toBe(0)
+    expect(searchResultIndex(1, 0, 2)).toBe(1)
+    expect(searchResultIndex(null, 1, 2)).toBe(1)
+    expect(searchResultIndex(null, -1, 2)).toBe(0)
+    expect(searchResultIndex(1, 0, 1)).toBe(0)
+    expect(searchResultIndex(0, 1, 0)).toBe(-1)
   })
 
   test('arrows enter a filtered list at either end and wrap', () => {

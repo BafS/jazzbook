@@ -917,6 +917,14 @@ describe('8: bookkeeping is saved after the data it describes', () => {
       await set('user', { ...concurrent, favorites: { ...concurrent.favorites, b1: 1 } })
       await store.flushPersist()
       expect((await get('user')).favorites).toMatchObject({ b1: expect.any(Number), b2: 2 })
+      // Reset removes the overrides, not the chart or another song's preferences.
+      store.setSongPrefs(ids[0], { tempo: 180, transpose: 3, repeats: 0, style: 'Bossa' })
+      store.setSongPrefs('b2', { tempo: 90 })
+      await store.flushPersist()
+      store.resetSongPrefs(ids[0])
+      await store.flushPersist()
+      expect((await get('user')).songPrefs).toEqual({ b2: { tempo: 90 } })
+      expect(store.songById(ids[0])).toMatchObject({ title: 'New', music: clash.music })
       // Fail the second put of Replace. Neither memory nor disk may change, even after Merge.
       const before = store.getState()
       const put = IDBObjectStore.prototype.put

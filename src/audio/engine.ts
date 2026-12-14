@@ -1208,6 +1208,26 @@ export class Player {
     }
   }
 
+  /** Apply Reset/Undo to the current take without changing its form mid-chorus. */
+  resetSongSettings(patch: Pick<PlaySettings, 'tempo' | 'transpose' | 'style' | 'repeats'>) {
+    if (!this.playing || !this.song) return
+    const at = this.last
+    let repeats = patch.repeats
+    if (at && !at.loop && at.order >= 0) {
+      const pass = at.chorus + 1
+      if (repeats) repeats = Math.max(repeats, pass)
+      const wasLast = this.settings.repeats === pass
+      const nowLast = repeats === pass
+      // After a coda jump, switching between regular and final forms would skip
+      // the current bar. Finish the ending, or keep one more pass to reach it.
+      if (this.perf && wasLast !== nowLast) {
+        const order = playOrder(this.perf.measures, nowLast ? pass : pass + 1)
+        if (order[at.order]?.measure !== at.measure) repeats = wasLast ? pass : pass + 1
+      }
+    }
+    this.restart(this.song, { ...this.settings, ...patch, repeats }, patch)
+  }
+
   /** restart from the current position with new settings */
   restart(song: Song, s: PlaySettings, patch: Partial<PlaySettings>) {
     if (!this.playing) return

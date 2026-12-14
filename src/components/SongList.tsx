@@ -17,6 +17,7 @@ interface Props {
   sort: AppPrefs['sort'] | null // null = keep list order (playlists)
   onSort?: (k: AppPrefs['sort']['key']) => void
   selected: string | null
+  highlighted: number
   /** songs picked with Cmd/Ctrl or Shift click */
   multi?: Set<string>
   onSelect: (id: string, mods: SelectMods) => void
@@ -96,7 +97,7 @@ function useRowHeight() {
   return row
 }
 
-export function SongList({ list, total, sort, onSort, selected, multi, onSelect, onContext, menuFor, query, empty, searchEmpty, editable, dragIds, foot }: Props) {
+export function SongList({ list, total, sort, onSort, selected, highlighted, multi, onSelect, onContext, menuFor, query, empty, searchEmpty, editable, dragIds, foot }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const ROW = useRowHeight()
   const [scroll, setScroll] = useState(0)
@@ -117,14 +118,19 @@ export function SongList({ list, total, sort, onSort, selected, multi, onSelect,
 
   // The keyboard cursor must be mounted even on a jump beyond the rendered rows.
   const active = list.findIndex((s) => s.id === selected)
-  useLayoutEffect(() => {
+  const reveal = (index: number) => {
     const el = ref.current
     if (!el) return
-    const top = Math.max(0, active) * ROW
+    const top = Math.max(0, index) * ROW
     if (top < el.scrollTop) el.scrollTop = top
     else if (top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW - el.clientHeight
     setScroll(el.scrollTop)
-  }, [active, selected, query, ROW])
+  }
+  // Blurring search on pointer-down must not scroll the clicked row away.
+  useLayoutEffect(() => reveal(active), [active, selected, query, ROW])
+  useLayoutEffect(() => {
+    if (highlighted >= 0) reveal(highlighted)
+  }, [highlighted, active, query, ROW])
 
   const start = Math.max(0, Math.floor(scroll / ROW) - 10)
   const end = Math.min(list.length, Math.ceil((scroll + height) / ROW) + 10)
@@ -132,7 +138,9 @@ export function SongList({ list, total, sort, onSort, selected, multi, onSelect,
   const shown = list.slice(start, end).map((s, k) => [s, start + k] as const)
   if (lift && (lift.from < start || lift.from >= end)) shown.push([list[lift.from], lift.from])
 
-  if (active >= 0 && (active < start || active >= end) && active !== lift?.from) shown.push([list[active], active])
+  for (const i of new Set([active, highlighted])) {
+    if (i >= 0 && (i < start || i >= end) && i !== lift?.from) shown.push([list[i], i])
+  }
 
   const topOf = (i: number) => {
     if (!lift) return i * ROW
@@ -218,7 +226,7 @@ export function SongList({ list, total, sort, onSort, selected, multi, onSelect,
                 aria-posinset={i + 1}
                 aria-setsize={list.length}
                 aria-selected={on}
-                className={`list-row${on ? ' selected' : ''}${selected === s.id && multi?.size ? ' current' : ''}${i % 2 ? ' odd' : ''}${drag === i ? ' dragging' : ''}${dropAt === i && drag !== i ? (drag !== null && drag < i ? ' drop-after' : ' drop-before') : ''}${lift?.from === i ? ' lifted' : ''}${menuFor === s.id ? ' menu-open' : ''}`}
+                className={`list-row${i === highlighted ? ' preview' : ''}${on ? ' selected' : ''}${selected === s.id && multi?.size ? ' current' : ''}${i % 2 ? ' odd' : ''}${drag === i ? ' dragging' : ''}${dropAt === i && drag !== i ? (drag !== null && drag < i ? ' drop-after' : ' drop-before') : ''}${lift?.from === i ? ' lifted' : ''}${menuFor === s.id ? ' menu-open' : ''}`}
                 style={{ top: topOf(i) }}
                 onClick={(e) => {
                   ref.current?.focus({ preventScroll: true })

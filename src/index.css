@@ -433,6 +433,20 @@ svg {
   background: none;
   padding: 0;
 }
+.chart-toolbar {
+  container-type: inline-size;
+}
+.btn-icon.song-reset {
+  display: flex;
+  width: auto;
+  gap: 4px;
+  padding-inline: 8px;
+  font-size: 13px;
+}
+@container (max-width: 400px) {
+  .song-reset span { display: none; }
+  .chart-toolbar .btn-icon { max-width: 40px; }
+}
 .btn-icon.on {
   color: var(--text);
   background: var(--select);
@@ -614,6 +628,12 @@ svg {
 }
 .list-row.selected.current {
   box-shadow: inset 2px 0 0 var(--accent);
+}
+.list-row.preview,
+.list-body:focus-visible:not(:has(.current)) .list-row.selected,
+.list-body:focus-visible .list-row.current {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .list-row.dragging {
   opacity: 0.4;
@@ -3588,6 +3608,14 @@ body.col-resizing * {
 .sheet-body:focus-visible,
 .list-body:focus-visible {
   outline-offset: -2px;
+}
+.list-body:focus-visible:has(.list-row.selected) {
+  outline: none;
+}
+.chart-title:focus-visible {
+  outline: none;
+  text-decoration: underline var(--accent) 2px;
+  text-underline-offset: 0.14em;
 }
 .menu button:focus-visible {
   outline-offset: -2px;

@@ -450,6 +450,14 @@ export function setSongPrefs(id: string, p: SongPrefs) {
   setUser((u) => ({ ...u, songPrefs: { ...u.songPrefs, [id]: { ...u.songPrefs[id], ...p } } }))
 }
 
+export function resetSongPrefs(id: string) {
+  setUser((u) => {
+    const songPrefs = { ...u.songPrefs }
+    delete songPrefs[id]
+    return { ...u, songPrefs }
+  })
+}
+
 export function createPlaylist(name: string, songs: string[] = []): string {
   const id = newId()
   setUser((u) => pl.create(u, id, name, songs, state.builtinPlaylists))

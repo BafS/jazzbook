@@ -28,7 +28,9 @@ A free chord-chart player for jazz standards and more. It runs in the browser on
 
 ## Keyboard
 
-Press `?` for the shortcut guide. Use `/` or `Cmd/Ctrl+F` to search. Press `↑` or `↓` to cycle through results while typing, then `Enter` to open the result and leave search. On a narrow screen, the list stays visible until you press Enter.
+Press `?` for the shortcut guide. Use `/` or `Cmd/Ctrl+F` to search. Typing highlights the first result. Use `↑` or `↓` to browse without changing the open chart or stopping playback. `Enter` opens the highlighted chart; `Space` plays or stops it.
+
+Changed the tempo, key, repeats or style? **Reset** in the chart toolbar (or **Reset Song Settings** in the song menu) restores all four for just that song. Chart edits and global band settings stay intact.
 
 In the song list, `Home`, `End`, `Page Up` and `Page Down` jump through results. Hold Shift to extend a selection. `Shift+F10` opens song actions. In your own unfiltered playlist, `Alt+↑` and `Alt+↓` reorder the open song.
 

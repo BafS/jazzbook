@@ -32,6 +32,56 @@ test('practice tempo input edits the currently heard tempo', () => {
   }
   expect(effectiveTempo({ ...song, bpm: -120 }, { ...DEFAULT_SETTINGS, tempo: -100 })).toBeGreaterThan(0)
 })
+test('resetting late in a song keeps the current bar and reaches the ending', () => {
+  const defaults = { ...DEFAULT_SETTINGS, repeats: 3, countIn: 'off' as const, intro: false }
+  for (const [title, bar, passes] of [['Afro Blue', 1, 4], ['Affirmation', 21, 5], ['Cold Duck Time', 13, 5]] as const) {
+    const chart = byTitle(title)
+    const player = new Player()
+    player.playing = true
+    player.song = chart
+    player.settings = { ...defaults, repeats: 5 }
+    player.perf = buildPerformance(chart, player.settings)
+    const fourth = player.perf.visuals.filter((v) => v.chorus === 3 && v.beat === 0)[bar - 1]
+    player.last = fourth
+    let resumed: Visual[] = []
+    player.play = async (_, next, start) => {
+      resumed = buildPerformance(chart, next, start).visuals
+    }
+    player.resetSongSettings(defaults)
+    expect(resumed[0]?.order).toBe(fourth.order + 1)
+    expect(resumed.at(-1)?.chorus).toBe(passes - 1)
+    expect(defaults.repeats).toBe(3)
+  }
+})
+
+test('reset and undo finish a coda already in progress instead of jumping back', () => {
+  const chart = byTitle('Affirmation')
+  const player = new Player()
+  player.playing = true
+  player.song = chart
+  player.settings = { ...DEFAULT_SETTINGS, repeats: 1, intro: false, countIn: 'off' }
+  player.perf = buildPerformance(chart, player.settings)
+  player.last = player.perf.visuals.find((v) => v.measure === 30)!
+  const resumed: number[] = []
+  player.play = async (_, next, start) => { resumed.push(buildPerformance(chart, next, start).visuals[0].measure) }
+  for (const repeats of [3, 0]) player.resetSongSettings({ ...player.settings, repeats })
+  expect(resumed).toEqual([31, 31])
+})
+
+test('explicit repeat changes during the coda can extend playback or make it endless', () => {
+  const chart = byTitle('Affirmation')
+  const player = new Player()
+  player.playing = true
+  player.song = chart
+  player.settings = { ...DEFAULT_SETTINGS, repeats: 3, intro: false, countIn: 'off' }
+  player.perf = buildPerformance(chart, player.settings)
+  player.last = player.perf.visuals.filter((v) => v.chorus === 2 && v.beat === 0)[8]
+  const applied: number[] = []
+  player.play = async (_, next) => { applied.push(next.repeats) }
+  for (const repeats of [0, 5]) player.restart(chart, { ...player.settings, repeats }, { repeats })
+  expect(applied).toEqual([0, 5])
+})
+
 test('a practice edit on a single-bar chorus stays in the selected key and tempo', () => {
   const chart = { ...song, music: '[C   Z' }
   const s = { ...DEFAULT_SETTINGS, practiceTranspose: 2, practiceTempo: 10, countIn: 'off' as const }
