@@ -374,10 +374,16 @@ export function saveSong(song: Song, original?: Song, expected = original) {
 }
 
 export function importSongs(songs: Omit<Song, 'id'>[], playlistName?: string): string[] {
+  const {ids,apply} = prepareImport(songs,playlistName)
+  setUser(apply)
+  return ids
+}
+
+export function prepareImport(songs: Omit<Song, 'id'>[], playlistName?: string) {
   const ids = songs.map(() => newId())
   const playlist = playlistName && songs.length ? { id: newId(), name: playlistName } : null
   const now = Date.now()
-  setUser((u) => {
+  const apply = (u: UserData) => {
     const next = { ...u.songs }
     const imported = { ...u.imported }
     songs.forEach((s, i) => {
@@ -387,8 +393,8 @@ export function importSongs(songs: Omit<Song, 'id'>[], playlistName?: string): s
     })
     const withSongs = { ...u, songs: next, imported }
     return playlist ? pl.create(withSongs, playlist.id, playlist.name, ids, state.builtinPlaylists) : withSongs
-  })
-  return ids
+  }
+  return {ids,apply}
 }
 
 export function trashSong(id: string) {

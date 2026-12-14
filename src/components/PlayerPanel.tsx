@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useRef, useEffect, useState, type CSSProperties } from 'react'
 import { CLICK_SOUNDS, type ClickSound } from '../audio/drums'
 import { effectiveTempo, INSTRUMENTS, player, practiceTempoRamp, RANDOM_KEY, renderMidi, renderWav, resolveStyle, type PlaySettings, type Visual } from '../audio/engine'
 import { STYLES, styleFor, type Track } from '../audio/styles'
@@ -162,6 +162,7 @@ function Check({ checked, onChange, children, title, disabled }: { checked: bool
 }
 
 export function Transport({ song, settings, onChange, onPlay, onStop, playing, loading, visual }: PlayerProps) {
+  const taps = useRef<number[]>([])
   const tempo = effectiveTempo(song, settings)
   // the key in the reader's written pitch, like the chart (the band plays concert pitch)
   const written = instrumentShift(useStore((s) => s.prefs.instrument))
@@ -209,7 +210,15 @@ export function Transport({ song, settings, onChange, onPlay, onStop, playing, l
             <TempoInput value={shownTempo} onCommit={setTempo} />
           </span>
           <UpDown up="Faster" down="Slower" onUp={() => setTempo(Math.min(400, shownTempo + 5))} onDown={() => setTempo(Math.max(20, shownTempo - 5))} />
-          <small>Tempo</small>
+          <small><button className="tap-tempo" aria-label="Tap tempo" title="Tap a steady beat to set the tempo" onClick={()=>{
+            const t=performance.now(), prev=taps.current.at(-1)
+            if(prev!==undefined && t-prev>3000)taps.current=[]
+            taps.current=[...taps.current.slice(-5),t]
+            if(taps.current.length>=2){
+              const bpm=Math.round(60000*(taps.current.length-1)/(t-taps.current[0]))
+              if(bpm>=20 && bpm<=400)setTempo(bpm)
+            }
+          }}>Tap</button></small>
         </div>
         <label className="stepper key">
           <select

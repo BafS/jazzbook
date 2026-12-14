@@ -168,3 +168,181 @@ function rate(strings: number[], frets: number[], t: JazzTones, root: number, ba
 export function frettedNotes(frets: (number | null)[], tuning: number[]): number[] {
   return frets.flatMap((f, s) => (f === null ? [] : [tuning[s] + f]))
 }
+
+export type Frets = (number | null)[]
+export type ShapeMode = 'auto' | 'extended' | 'shell' | 'drop2' | 'drop3' | 'rootless'
+
+function position(frets: Frets) {
+  return Math.min(...frets.filter((f): f is number => f !== null && f > 0))
+}
+
+/** Place the ordered voices on each string set without octave displacement. */
+function grips(root: number, voices: number[], sets: number[][]): Frets[] {
+  const out: Frets[] = []
+  for (const strings of sets) {
+    for (let low = 1; low <= 16; low++) {
+      let note = GUITAR[strings[0]] + low
+      if ((note - root) % 12 !== voices[0]) continue
+      const frets: Frets = GUITAR.map(() => null)
+      for (const [i, s] of strings.entries()) {
+        if (i) note += (voices[i] - voices[i - 1] + 12) % 12 || 12
+        frets[s] = note - GUITAR[s]
+      }
+      const min = Math.min(...strings.map(s => frets[s]!))
+      const max = Math.max(...strings.map(s => frets[s]!))
+      if (min >= 1 && max <= 17 && max - min <= 4) out.push(frets)
+    }
+  }
+  return out
+}
+
+const adjacent = [[0, 1, 2, 3], [1, 2, 3, 4], [2, 3, 4, 5]]
+const skipped = [[0, 2, 3, 4], [1, 3, 4, 5]]
+
+/** Optional comping colors, never edits to the chart. A dominant resolving to
+ * minor gets the minor tonic's third (♭13), not its major third. */
+export function compingColors(chord: Chord, next?: Chord): string[] {
+  const q = chord.quality
+  if (chord.bass) return [q]
+  if (q === '7') {
+    const minor = next && (pitchClass(next.root) - pitchClass(chord.root) + 12) % 12 === 5
+      && next.quality.startsWith('-')
+    return minor ? ['7b13', '7b9', q] : ['13', '9', q]
+  }
+  if (q === '-7') return ['-9', '-11', q]
+  if (q === '^7' || q === '^') return ['^9', '^13', q]
+  return [q]
+}
+
+// A seventh-chord shell with one upper color; with a bass player, replace
+// the root with another color. Keep the 3rd and 7th in both families.
+function coloredGrips(c: Chord, rootless: boolean) {
+  if (c.bass || !['13', '9', '7b13', '7b9', '-9', '-11', '^9', '^13'].includes(c.quality)) return []
+  const root = pitchClass(c.root)
+  const t = chordTones(c.quality)
+  const third = t.third!, seventh = t.seventh!, color = t.tensions.at(-1)!
+  if (!rootless) {
+    const sets = [[0, 2, 3, 4], [1, 2, 3, 4], [2, 3, 4, 5], [1, 3, 4, 5]]
+    return [[0, seventh, third, color], [0, third, seventh, color]].flatMap(v => grips(root, v, sets))
+  }
+  const sets = adjacent.slice(1)
+  const extra = color === 9 || color === 5 ? 2 : color === 8 ? 1 : 7
+  // Two common inversions; a dominant 13 sounds 3–♭7–9–13 or ♭7–3–13–9.
+  const full = [[third, seventh, extra, color], [seventh, third, color, extra]]
+    .flatMap(v => grips(root, v, sets))
+  if (full.length) return full
+  return [[third, seventh, color], [seventh, third, color]]
+    .flatMap(v => grips(root, v, [[1, 2, 3], [2, 3, 4], [3, 4, 5]]))
+}
+
+function candidates(c: Chord, mode: ShapeMode): Frets[] {
+  if (c.root === 'W') return []
+  const root = pitchClass(c.root)
+  const bass = c.bass ? (pitchClass(c.bass) + 12 - root) % 12 : 0
+  const t = chordTones(c.quality)
+  const third = t.third ?? t.sus ?? t.fifth
+  const guide = t.seventh ?? (t.tensions.includes(9) ? 9 : t.fifth)
+  if (mode === 'shell') {
+    // Leave extensions to the melody; a slash bass replaces the root.
+    const upper = [third, guide].filter(n => n !== bass)
+    if (upper.length === 1) upper.push(0)
+    return [upper, upper.slice().reverse()].flatMap(pair =>
+      grips(root, [bass, ...pair], [[0, 2, 3], [1, 2, 3], [1, 3, 4], [2, 3, 4], [0, 1, 2]]))
+  }
+  if (mode === 'extended' || mode === 'rootless') {
+    const colored = coloredGrips(c, mode === 'rootless')
+    if (colored.length) return colored
+    if (mode === 'extended') {
+      if (!c.bass && ['^', '^7', '-7', '7'].includes(c.quality)) return candidates(c, 'shell')
+      const written = jazzFretting(c)
+      return written ? [written] : []
+    }
+  }
+  if (mode === 'auto') {
+    const classic = jazzFretting(c)
+    const drops = [...candidates(c, 'drop2'), ...candidates(c, 'drop3')]
+    return classic ? [classic, ...drops] : drops
+  }
+  const rootless = mode === 'rootless'
+  // Keep the guide tones and named color first. A triad doubles the root.
+  const tones = jazzTones(c.quality)
+  const colors = [...tones.must, ...tones.anyOf].filter(n => n !== third && n !== guide)
+  const pool = [third, guide, ...colors, t.fifth, ...t.tensions]
+  if (!rootless) pool.unshift(0)
+  if (bass) pool.unshift(bass)
+  const voices = [...new Set(pool)].slice(0, 4)
+  if (!rootless && voices.length === 3) voices.push(0)
+  voices.sort((a, b) => a - b)
+  const out: Frets[] = []
+  for (let i = 0; i < voices.length; i++) {
+    const v = [...voices.slice(i), ...voices.slice(0, i)]
+    if (bass && v[0] !== bass) continue
+    if (v.length === 4) {
+      // Starting at the dropped voice in cyclic order, the other three
+      // retain their order from the original close-position inversion.
+      if (mode !== 'drop3') out.push(...grips(root, [v[0], v[2], v[3], v[1]], adjacent))
+      if (mode !== 'drop2') out.push(...grips(root, [v[0], v[3], v[1], v[2]], skipped))
+    } else if (rootless) {
+      const sets = [[1, 2, 3], [2, 3, 4], [3, 4, 5]].map(strings => strings.slice(-v.length))
+      out.push(...grips(root, v, sets))
+    }
+  }
+  return out
+}
+
+function effort(f: Frets, target: number) {
+  const low = position(f)
+  const span = Math.max(...f.map(x => x ?? 0)) - low
+  return Math.abs(low - target) * 1.4 + span * 0.6 + (span === 4 ? 3 : 0)
+}
+
+/** A three-note chart shape (low E first), or null for a non-chord. */
+export function shellFretting(chord: Chord, fret = 3): Frets | null {
+  return candidates(chord, 'shell').sort((a, b) => effort(a, fret) - effort(b, fret))[0] ?? null
+}
+
+function movement(a: Frets, b: Frets) {
+  let cost = 0
+  for (let i = 0; i < 6; i++) {
+    const x = a[i], y = b[i]
+    if (x !== y) cost += x === null || y === null ? 3 : Math.abs(x - y) + 0.5
+  }
+  return cost
+}
+
+/** Minimum total hand travel plus position cost, not a greedy chord-by-chord choice. */
+export function guitarPath(chords: Chord[], mode: ShapeMode, fret: number, optimize: boolean) {
+  const cache = new Map<string, Frets[]>()
+  const rows: { frets: Frets; cost: number; prev: number; fallback: boolean }[][] = []
+  for (const chord of chords) {
+    const key = `${chord.root}:${chord.quality}/${chord.bass ?? ''}`
+    if (!cache.has(key)) cache.set(key, candidates(chord, mode))
+    const all = cache.get(key)!
+    // Voice leading can choose nearby inversions, but shouldn't move the
+    // entire phrase up the neck against the player's position request.
+    const distance = (f: Frets) => Math.abs(position(f) - fret)
+    const nearest = Math.min(...all.map(distance))
+    const grips = mode === 'extended' || mode === 'rootless'
+      ? all.filter(f => distance(f) <= nearest + 1) : all
+    const fallback = !grips.length
+    const options = fallback ? [jazzFretting(chord) ?? GUITAR.map(() => null)] : grips
+    const last = rows.at(-1)
+    rows.push(options.map(frets => {
+      let cost = last ? Infinity : 0, prev = 0
+      last?.forEach((a, i) => {
+        const total = a.cost + (optimize ? movement(a.frets, frets) : 0)
+        if (total < cost) { cost = total; prev = i }
+      })
+      if (frets.some(Boolean)) cost += effort(frets, fret)
+      return { frets, cost, prev, fallback }
+    }))
+  }
+  const last = rows.at(-1)
+  if (!last) return []
+  let index = last.reduce((best, x, i) => x.cost < last[best].cost ? i : best, 0)
+  return rows.reverse().map(row => {
+    const shape = row[index]
+    index = shape.prev
+    return { frets: shape.frets, fallback: shape.fallback }
+  }).reverse()
+}

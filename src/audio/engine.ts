@@ -7,8 +7,9 @@ import { compClass } from './voicing'
 import type { Song } from '../lib/ireal'
 import { clickDrum, playDrum, type ClickSound, type Drum } from './drums'
 import { firstTake, sampleId, takes, variants } from './acoustic'
-import { KIT, kitFile } from './kit'
+import { KIT, kitId } from './kit'
 import { ending, generate, primeHarmony, resetGenerators, styleFor, STYLES, swingRatio, type MeasureInput, type Role, type StyleDef, type Track } from './styles'
+import { streamSounds, type SoundJob } from './stream'
 import { swingPianist } from './swingPiano'
 
 export const INSTRUMENTS: Record<string, { name: string; lo: number; hi: number; release: number; tracks: Track[] }> = {
@@ -92,9 +93,10 @@ export const DEFAULT_SETTINGS: PlaySettings = {
   trade4: false,
 }
 
-type Ev =
+type Ev = { sample?: string } & (
   | { time: number; kind: 'note'; track: Track; inst: string; midi: number; dur: number; vel: number }
   | { time: number; kind: 'drum'; drum: Drum; vel: number; click?: boolean }
+)
 
 export interface Visual {
   loop: boolean // playing a selected loop (each pass is a chorus)
@@ -718,6 +720,8 @@ export function makeLoop(channels: Float32Array[], rate: number, midi: number, f
 }
 const loading = new Map<string, Promise<void>>()
 
+export const fetchingSounds = () => loading.size > 0
+
 function samplePitch(inst: string, midi: number) {
   const d = INSTRUMENTS[inst]
   let m = midi
@@ -745,75 +749,59 @@ function loadSample(ctx: BaseAudioContext, inst: string, base: number, id: strin
   return job
 }
 
-// Only decode the pitches and dynamics in this chart. For open-ended loops the
-// next chorus can use new voicings or keys, so load the full instrument up front.
-type Note = { inst: string; midi: number; vel: number }
-async function loadNotes(ctx: BaseAudioContext, notes: Note[], continuous = false, drums: Iterable<Drum> = [], onProgress?: (fraction: number) => void) {
-  const jobs = new Map<string, { inst: string; base: number }>()
-  const add = (inst: string, base: number, take: number) => jobs.set(sampleId(inst, base, take), { inst, base })
-  if (continuous) {
-    for (const inst of new Set(notes.map(n => n.inst))) {
+// Choose round robins once, before fetching. Loading and scheduling must agree
+// even if a WAV export or another performance runs concurrently.
+class Takes {
+  plucks = new Map<number, number>()
+  drums = new Map<string, number>()
+
+  select(e: Ev) {
+    if (e.kind === 'note') {
+      if (!INSTRUMENTS[e.inst]) return
+      const { base } = samplePitch(e.inst, e.midi)
+      const take = firstTake(e.inst, e.vel)
+      const count = variants(e.inst, base, take)
+      const index = count === 1 ? 0 : (this.plucks.get(base) ?? 0) % count
+      if (count > 1) this.plucks.set(base, index + 1)
+      e.sample = sampleId(e.inst, base, take + index)
+    } else {
+      const piece = KIT[e.drum]
+      if (!piece) return
+      const n = piece.layers.length
+      const layer = Math.max(0, Math.min(n - 1, Math.floor(((e.vel - 0.3) / 0.7) * n)))
+      const key = `${e.drum}-${layer}`
+      const rr = (this.drums.get(key) ?? 0) % piece.layers[layer].length
+      this.drums.set(key, rr + 1)
+      e.sample = kitId(e.drum, layer, rr)
+    }
+  }
+}
+
+function soundJobs(ctx: BaseAudioContext, p: Performance, sequence: Takes) {
+  const jobs = new Map<string, SoundJob>()
+  const add = (time: number, id: string, inst = 'kit', base = 0) => {
+    if (!jobs.has(id) && !sampleCache.has(id)) jobs.set(id, { time, load: () => loadSample(ctx, inst, base, id) })
+  }
+  for (const e of p.events) {
+    sequence.select(e)
+    if (!e.sample) continue
+    if (e.kind === 'note') add(e.time, e.sample, e.inst, samplePitch(e.inst, e.midi).base)
+    else add(e.time, e.sample)
+  }
+  // A later loop may change keys, voicings, dynamics or fills. Only fetch
+  // those additional takes after the entire first block has been queued.
+  if (p.nextPass !== undefined) {
+    const time = p.end - 0.05
+    for (const inst of new Set(p.events.filter(e => e.kind === 'note').map(e => e.inst))) {
       const d = INSTRUMENTS[inst]
       if (!d) continue
-      for (let m = d.lo; m <= d.hi; m += 3) for (const take of takes(inst, m)) add(inst, m, take)
+      for (let m = d.lo; m <= d.hi; m += 3) for (const take of takes(inst, m)) add(time, sampleId(inst, m, take), inst, m)
     }
-  } else {
-    for (const { inst, midi, vel } of notes) {
-      if (!INSTRUMENTS[inst]) continue
-      const { base } = samplePitch(inst, midi)
-      const first = firstTake(inst, vel)
-      for (let i = 0; i < variants(inst, base, first); i++) add(inst, base, first + i)
+    for (const [drum, piece] of Object.entries(KIT)) {
+      piece.layers.forEach((names, layer) => names.forEach((_, rr) => add(time, kitId(drum, layer, rr))))
     }
   }
-  const hits = kitJobs(ctx, drums)
-  const total = jobs.size + hits.length
-  let done = 0
-  const loaded = () => onProgress?.(++done / total)
-  const queue = jobs.entries()
-  const workers = Array.from({ length: Math.min(jobs.size, 8) }, async () => {
-    for (const [id, { inst, base }] of queue) {
-      await loadSample(ctx, inst, base, id)
-      loaded()
-    }
-  })
-  await Promise.all([...workers, ...hits.map(hit => hit.then(loaded))])
-}
-
-function loadSounds(ctx: BaseAudioContext, p: Performance, onProgress?: (fraction: number) => void) {
-  return loadNotes(ctx, p.events.filter(e => e.kind === 'note'), p.nextPass !== undefined, kitPieces(p), onProgress)
-}
-
-// ---- recorded drum kit ----
-const kitCache = new Map<string, AudioBuffer>()
-const kitLoading = new Map<string, Promise<void>>()
-
-/** fetch and decode the recorded hits for these pieces (decoded buffers work in any context) */
-function kitJobs(ctx: BaseAudioContext, drums: Iterable<Drum>) {
-  const jobs: Promise<void>[] = []
-  for (const drum of drums) {
-    const p = KIT[drum]
-    if (!p) continue
-    p.layers.forEach((names, layer) =>
-      names.forEach((_, rr) => {
-        const url = kitFile(drum, layer, rr)
-        if (kitCache.has(url)) return
-        let job = kitLoading.get(url)
-        if (!job) {
-          job = fetch(url)
-            .then((r) => {
-              if (!r.ok) throw new Error(url)
-              return r.arrayBuffer()
-            })
-            .then((b) => ctx.decodeAudioData(b))
-            .then((buf) => void kitCache.set(url, buf))
-            .finally(() => kitLoading.delete(url))
-          kitLoading.set(url, job)
-        }
-        jobs.push(job)
-      }),
-    )
-  }
-  return jobs
+  return [...jobs.values()]
 }
 
 // loudness of each recorded piece next to the rest of the band (balanced against real jazz trio recordings)
@@ -824,20 +812,11 @@ const KIT_GAIN: Partial<Record<Drum, number>> = {
 // count-in and metronome clicks all hit as loud as each other (same max momentary loudness of
 // the sample, ffmpeg ebur128, -26.9 LUFS before the mix), so changing the sound keeps the level
 const CLICK_GAIN: Partial<Record<Drum, number>> = { sticks: 1.4, rim: 1.67, hatFoot: 6.1, cowbell: 0.86, clave: 5.96, kick: 0.3 }
-const robin = new Map<string, number>()
 let openHat: { g: GainNode; ctx: BaseAudioContext } | null = null
 
 /** play a recorded hit; false when the piece is not sampled or not loaded yet (the synth plays instead) */
-function playKit(ctx: BaseAudioContext, out: AudioNode, drum: Drum, t: number, vel: number, click = false): boolean {
-  const p = KIT[drum]
-  if (!p) return false
-  const L = p.layers.length
-  const layer = Math.max(0, Math.min(L - 1, Math.floor(((vel - 0.3) / 0.7) * L)))
-  const n = p.layers[layer].length
-  const rkey = `${drum}-${layer}`
-  const rr = (robin.get(rkey) ?? 0) % n
-  robin.set(rkey, rr + 1)
-  const buf = kitCache.get(kitFile(drum, layer, rr))
+function playKit(ctx: BaseAudioContext, out: AudioNode, drum: Drum, t: number, vel: number, id?: string, click = false): boolean {
+  const buf = id && sampleCache.get(id)
   if (!buf) return false
   const src = ctx.createBufferSource()
   src.buffer = buf
@@ -858,18 +837,11 @@ function playKit(ctx: BaseAudioContext, out: AudioNode, drum: Drum, t: number, v
   return true
 }
 
-function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: number, t: number, dur: number, vel: number, plucks?: Map<number, number>) {
+function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: number, t: number, dur: number, vel: number, id?: string) {
   const d = INSTRUMENTS[inst]
   if (!d) return
   const { base, rate } = samplePitch(inst, midi)
-  let take = firstTake(inst, vel)
-  const count = variants(inst, base, take)
-  if (count > 1 && plucks) {
-    const index = plucks.get(base) ?? 0
-    plucks.set(base, (index + 1) % count)
-    take += index
-  }
-  const buf = sampleCache.get(sampleId(inst, base, take))
+  const buf = sampleCache.get(id ?? sampleId(inst, base, firstTake(inst, vel)))
   if (!buf) return
   const src = ctx.createBufferSource()
   src.buffer = buf
@@ -942,7 +914,6 @@ interface Graph {
   tracks: Record<Track, GainNode>
   clickGain: GainNode
   reverbSend: GainNode
-  plucks: Map<number, number>
 }
 
 /** the click bus level for a count-in volume (the default 0.8 is unity) */
@@ -1011,22 +982,15 @@ function buildGraph(ctx: BaseAudioContext, s: PlaySettings, out: AudioNode = ctx
   const clickSend = ctx.createGain()
   clickSend.gain.value = 0.3
   clickGain.connect(clickSend).connect(reverbSend)
-  return { master, tracks, clickGain, reverbSend, plucks: new Map() }
+  return { master, tracks, clickGain, reverbSend }
 }
 
 function scheduleEvent(ctx: BaseAudioContext, g: Graph, e: Ev, offset: number) {
   const t = e.time + offset
-  if (e.kind === 'note') playSample(ctx, g.tracks[e.track], e.inst, e.midi, t, e.dur, e.vel, g.plucks)
+  if (e.kind === 'note') playSample(ctx, g.tracks[e.track], e.inst, e.midi, t, e.dur, e.vel, e.sample)
   else if (e.click) {
-    if (!playKit(ctx, g.clickGain, e.drum, t, e.vel, true)) playDrum(ctx, g.clickGain, e.drum, t, e.vel)
-  } else if (!playKit(ctx, g.tracks.drums, e.drum, t, e.vel)) playDrum(ctx, g.tracks.drums, e.drum, t, e.vel)
-}
-
-/** recorded drum pieces the performance uses, count-in and metronome clicks included */
-function kitPieces(p: Performance): Set<Drum> {
-  const set = new Set<Drum>()
-  for (const e of p.events) if (e.kind === 'drum' && KIT[e.drum]) set.add(e.drum)
-  return set
+    if (!playKit(ctx, g.clickGain, e.drum, t, e.vel, e.sample, true)) playDrum(ctx, g.clickGain, e.drum, t, e.vel)
+  } else if (!playKit(ctx, g.tracks.drums, e.drum, t, e.vel, e.sample)) playDrum(ctx, g.tracks.drums, e.drum, t, e.vel)
 }
 
 // ---------------- live player ----------------
@@ -1055,6 +1019,8 @@ export class Player {
   last: Visual | null = null
   song: Song | null = null
   settings: PlaySettings = DEFAULT_SETTINGS
+  private sequence = new Takes()
+  private bufferedUntil = Infinity
   private token = 0
   private tempoOrigin = 0
   private onHide: (() => void) | null = null
@@ -1089,7 +1055,7 @@ export class Player {
     for (const l of this.listeners) l(this.last, this.playing, this.loading)
   }
 
-  async play(song: Song, s: PlaySettings, startAt = 0, firstPass = 0) {
+  async play(song: Song, s: PlaySettings, startAt = 0, firstPass = 0, preloadAll = false) {
     const loopChanged = this.settings.loop?.[0] !== s.loop?.[0] || this.settings.loop?.[1] !== s.loop?.[1]
     if (!this.playing || this.song?.id !== song.id || loopChanged) this.tempoOrigin = 0
     this.stop(false)
@@ -1109,18 +1075,26 @@ export class Player {
     this.loading = true
     this.playing = true
     this.emit()
-    try {
-      await loadSounds(ctx, perf, fraction => {
-        if (token !== this.token || !this.loading || fraction - this.loaded < 0.04) return
-        this.loaded = fraction
-        this.emit()
-      })
-    } catch {
+    this.sequence = new Takes()
+    const downbeat = perf.visuals.find(v => v.order !== -1)?.time ?? 0
+    const opening = preloadAll ? Infinity : Math.max(2, downbeat + 0.4)
+    const stream = streamSounds(soundJobs(ctx, perf, this.sequence), opening, () => token === this.token, (fraction, until) => {
+      if (token !== this.token) return
+      // If the network fell behind, resume from the first unscheduled beat.
+      if (this.perf) this.holdClock()
+      this.bufferedUntil = until
+      if (this.perf && document.hidden) this.tick()
+      if (!this.loading || fraction - this.loaded < 0.04) return
+      this.loaded = fraction
+      this.emit()
+    })
+    const failed = () => {
       if (token !== this.token) return
       this.stop()
       for (const l of this.errorListeners) l(navigator.onLine ? 'Could not load the instrument sounds' : 'Instrument sounds need a connection the first time')
-      return
     }
+    void stream.complete.catch(failed)
+    await stream.playable.catch(failed)
     if (token !== this.token) return
     this.loading = false
     this.graph = buildGraph(ctx, this.settings, this.bus ?? ctx.destination)
@@ -1142,12 +1116,19 @@ export class Player {
     this.emit()
   }
 
+  private holdClock() {
+    if (this.ctx && this.bufferedUntil !== Infinity) {
+      this.startTime = Math.max(this.startTime, this.ctx.currentTime + 0.05 - this.bufferedUntil)
+    }
+  }
+
   private tick() {
     if (!this.ctx || !this.perf || !this.graph) return
+    this.holdClock()
     const now = this.ctx.currentTime - this.startTime
     // a phone throttles timers in a background tab (a tick a second, or less), so a hidden page
     // schedules well ahead: the audio clock keeps playing it on time with no timer at all
-    const horizon = now + (document.hidden ? HIDDEN_AHEAD : 0.2)
+    const horizon = Math.min(this.bufferedUntil, now + (document.hidden ? HIDDEN_AHEAD : 0.2))
     for (let n = 0; n < 4 && this.perf.nextPass !== undefined && horizon > this.perf.end - 5; n++) this.extendLoop()
     const ev = this.perf.events
     this.scheduledNotes = this.scheduledNotes.filter((e) => e.time + e.dur > now)
@@ -1167,7 +1148,10 @@ export class Player {
     const next = buildPerformance(this.song, { ...this.settings, countIn: 'off' }, 0, p.nextPass, this.tempoOrigin)
     // every new event starts at or after p.end, so the arrays stay in time order
     const shift = p.end - 0.05
-    for (const e of next.events) p.events.push({ ...e, time: e.time + shift })
+    for (const e of next.events) {
+      this.sequence.select(e)
+      p.events.push({ ...e, time: e.time + shift })
+    }
     for (const v of next.visuals) p.visuals.push({ ...v, time: v.time + shift })
     p.end = next.end + shift
     p.duration = next.duration + shift
@@ -1269,7 +1253,11 @@ export class Player {
   /** play a single chord (chord diagrams / editor preview) */
   async preview(notes: number[], inst = 'piano') {
     const ctx = this.ensureCtx()
-    await loadNotes(ctx, notes.map(midi => ({ inst, midi, vel: 0.6 })))
+    if (!INSTRUMENTS[inst]) return
+    await Promise.all(notes.map(midi => {
+      const { base } = samplePitch(inst, midi)
+      return loadSample(ctx, inst, base, sampleId(inst, base, firstTake(inst, 0.6)))
+    }))
     const out = ctx.createGain()
     out.gain.value = 0.7
     out.connect(ctx.destination)
@@ -1289,7 +1277,7 @@ export async function renderWav(song: Song, s: PlaySettings, onProgress?: (p: nu
   // the music starts once the bus compressor has settled
   const lead = COMP_SETTLE - 0.05
   const ctx = new OfflineAudioContext(2, Math.ceil((perf.duration + lead) * rate), rate)
-  await loadSounds(ctx, perf)
+  await streamSounds(soundJobs(ctx, perf, new Takes()), Infinity, () => true, () => {}).playable
   const g = buildGraph(ctx, s)
   for (const e of perf.events) scheduleEvent(ctx, g, e, lead)
   onProgress?.(0.5)

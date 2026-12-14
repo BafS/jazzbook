@@ -1,3 +1,11 @@
+import { recorder } from './record/recorder'
+import { lazy, Suspense } from 'react'
+import { PracticeMenu, QuickStart, Presets, tools, useKeepAwake, type Tool } from './components/Practice'
+import { PracticeLog, usePracticeTracking, useRecentPractice } from './components/PracticeLog'
+import { BandLinks, readBandLink } from './components/BandLinks'
+import { Stage } from './components/Stage'
+import type { BandSession } from './lib/bandLink'
+import { matchingProgression } from './lib/harmony'
 import { flushSync } from 'react-dom'
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { barPosition, DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
@@ -33,7 +41,7 @@ import {
   getState,
   flushPersist,
   init,
-  importSongs,
+  importSongs, prepareImport, saveData,
   markViewed,
   movePlaylistSong,
   removeFromPlaylist,
@@ -127,6 +135,10 @@ const OLD_BUILTIN: [name: string, now: string | null][] = [
   ['Country', null],
 ]
 
+const HarmonyLab=lazy(()=>import('./components/HarmonyLab').then(m=>({default:m.HarmonyLab})))
+const GuitarTrainer=lazy(()=>import('./components/GuitarTrainer').then(m=>({default:m.GuitarTrainer})))
+const SheetMusic=lazy(()=>import('./components/SheetMusic').then(m=>({default:m.SheetMusic})))
+
 const DIAGRAM_MODES = ['off', 'piano', 'guitar', 'ukulele', 'live'] as const
 const DIAGRAM_LABELS = { off: 'Off', piano: 'Piano', guitar: 'Guitar', ukulele: 'Ukulele', live: 'Live voicing' }
 
@@ -146,7 +158,7 @@ export default function App() {
   const queryRef = useRef(query)
   queryRef.current = query
   const [menu, setMenu] = useState<Menu | null>(null)
-  const [dialog, setDialog] = useState<null | 'keys' | 'import' | 'settings' | 'share' | 'about' | 'print'>(null)
+  const [dialog, setDialog] = useState<null | Tool | 'keys' | 'import' | 'settings' | 'share' | 'about' | 'print'>(null)
   // signed in on a device holding another account's data: nothing syncs until the user decides, in Settings
   const switching = !!useAccount().switching
   useEffect(() => {
@@ -189,6 +201,34 @@ export default function App() {
   const [dropOn, setDropOn] = useState<string | null>(null)
   const song = useSong(route.song)
   const ps = usePlayerState()
+  const recent = useRecentPractice()
+  const [session, setSession] = useState<BandSession | null>(null)
+  const [received, setReceived] = useState(false)
+  const [progression, setProgression] = useState('Dm7 G7 Cmaj7')
+  const [stageStart, setStageStart] = useState(0)
+  const closeTool = () => {
+    if (received) {
+      setReceived(false)
+      go({list:'all', song:null, edit:false}, true)
+    }
+    setSession(null)
+    setStageStart(0)
+    setDialog(null)
+  }
+  useEffect(() => {
+    if (!ready || switching || route.edit) return
+    if (!location.hash.startsWith('#band=')) {
+      if (received) { setReceived(false); setSession(null); setDialog(null) }
+      return
+    }
+    const shared = readBandLink(location.hash,getState().builtin)
+    if (!shared) { setToast('Incomplete band link. Ask for a new copy.'); return }
+    player.stop()
+    setSession(shared)
+    setStageStart(0)
+    setReceived(true)
+    setDialog('stage')
+  }, [ready, route, switching, received, setToast])
 
   // theme
   useEffect(() => {
@@ -320,7 +360,7 @@ export default function App() {
   const linkImport = queryLinks.length ? <LinkImport links={queryLinks} onImport={importLinks} onClear={() => setQuery('')} /> : null
 
   const visibleList = useMemo(() => {
-    const f = filterSongs(currentList.songs, query)
+    const f = query.startsWith('chords:') ? currentList.songs.filter(s => matchingProgression(s, query.slice(7).trim())) : filterSongs(currentList.songs, query)
     return currentList.sorted ? sortSongs(f, prefs.sort) : f
   }, [currentList, query, prefs.sort])
   // the user playlist on screen, which can be edited
@@ -364,6 +404,9 @@ export default function App() {
     [prefs.play, songPrefs, song?.repeats, song?.transpose, loop],
   )
 
+  useEffect(()=>{ if(!song && ['practice','guitar','harmony','sheets'].includes(dialog??''))setDialog(null) },[song,dialog])
+  usePracticeTracking(dialog==='stage'?undefined:song,settings)
+  useKeepAwake(ps.playing && dialog !== 'stage')
   const changeSettings = useCallback(
     (patch: Partial<PlaySettings>, rebuild: boolean) => {
       if (!song) return
@@ -390,7 +433,7 @@ export default function App() {
     (from?: number) => {
       if (!song) return
       // jumping to a bar goes straight there, without the intro
-      void player.play(song, from !== undefined ? { ...settings, intro: false, countIn: 'off' } : settings, from ?? 0)
+      void player.play(song, from !== undefined ? { ...settings, intro: false, countIn: 'off' } : settings, from ?? 0, 0, recorder.getState().status === 'waiting')
     },
     [song, settings],
   )
@@ -617,12 +660,17 @@ export default function App() {
     if (rename) setRenaming(id)
     return id
   }
+  function forBand(s: Song) {
+    const p = user.songPrefs[s.id]
+    return {...s, transpose:p?.transpose??s.transpose,bpm:p?.tempo||s.bpm,repeats:p?.repeats??s.repeats}
+  }
   const sharePlaylist = (p: Playlist) => {
     const { user } = getState()
     const current = p.builtin ? p : user.playlists.find((x) => x.id === p.id)
     const songs = current?.songs.filter((id) => !user.trash[id] && !user.deleted[id]).map(songById).filter((x): x is Song => !!x)
     if (!current || !songs?.length) return setToast('No songs to share')
-    return copyShare(songs, current.name)
+    setSession({songs: songs.map(forBand), name: current.name})
+    setDialog('band')
   }
   const playlistMenu = (p: Playlist, x: number, y: number, skip: string[] = []) => setMenu({ x, y, items: playlistItems(p).filter((it) => !skip.includes(it.label)) })
   const playlistItems = (p: Playlist) => {
@@ -651,7 +699,7 @@ export default function App() {
         setToast(p.builtin ? `Copied to My Playlists as “${playlistName(id)}”` : `Duplicated as “${playlistName(id)}”`)
       },
     })
-    items.push({ label: 'Copy Share Link', action: () => sharePlaylist(p) })
+    items.push({ label: 'Share with the band…', action: () => sharePlaylist(p) })
     if (!p.builtin)
       items.push({
         label: 'Delete Playlist',
@@ -1094,6 +1142,24 @@ export default function App() {
       }}
     />
   )
+  function openTool(id: Tool) {
+    if (id === 'stage') {
+      player.stop()
+      const set = currentList.pl && (!song || currentList.songs.includes(song)) ? currentList.songs : song ? [song] : []
+      if (!set.length) return
+      setStageStart(song ? Math.max(0,set.indexOf(song)) : 0)
+      setSession({songs:set.map(forBand),name:set.length>1 ? currentList.title : set[0].title})
+    }
+    setDialog(id)
+  }
+  function start(s:Song,playIt:boolean) {
+    flushSync(()=>{ setDialog(null);setQuery('');go({list:'all',song:s.id}) })
+    if(playIt){
+      const p=user.songPrefs[s.id]
+      void player.play(s,{...prefs.play,tempo:p?.tempo??0,style:p?.style??'',repeats:p?.repeats??(s.repeats||prefs.play.repeats||3),transpose:p?.transpose??s.transpose})
+    }
+  }
+  const home=<QuickStart recent={recent} songs={lists.live} start={start} open={openTool}/>
   const plHead = currentList.pl && (
     <div className="pl-head">
       <div className="pl-title">
@@ -1164,12 +1230,15 @@ export default function App() {
             Copy to My Playlists
           </button>
         )}
-        {plCount > 0 && <button className="btn pl-act" title="Copy a link to this playlist" onClick={() => sharePlaylist(currentList.pl!)}>
+        {plCount > 0 && <button className="btn pl-act" title="Share with the band" onClick={() => sharePlaylist(currentList.pl!)}>
           <svg viewBox="0 0 24 24" aria-hidden>
             <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
           </svg>
           Share
         </button>}
+        {plCount>0 && <button className="btn pl-act" onClick={()=>{
+          player.stop();setSession({songs:currentList.songs.map(forBand),name:currentList.title});setStageStart(0);setDialog('stage')
+        }}>Perform</button>}
         {/* your own playlist: rename, duplicate and delete (phones have these in the top bar's menu) */}
         {wide && userPl && (
           <button
@@ -1180,7 +1249,7 @@ export default function App() {
               e.stopPropagation()
               const r = e.currentTarget.getBoundingClientRect()
               // Add Songs and Share are the buttons beside it
-              playlistMenu(userPl, r.right - 220, r.bottom + 4, plCount ? ['Add Songs…', 'Copy Share Link'] : [])
+              playlistMenu(userPl, r.right - 220, r.bottom + 4, plCount ? ['Add Songs…', 'Share with the band…'] : [])
             }}
           >
             <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
@@ -1349,6 +1418,7 @@ export default function App() {
               <input type="search" placeholder={wide ? 'Search' : 'Search songs, composers, styles'} {...searchProps} />
             </div>
           )}
+          {!wide && !query && route.list==='all' && !multiIds.length && home}
           <SongList
             list={visibleList}
             total={currentList.songs.length}
@@ -1370,7 +1440,7 @@ export default function App() {
                 </EmptyState>
               )
               // the forum only when nothing in the whole library matches (a playlist search can miss a library song)
-              return route.list === 'trash' || libraryHasMatch ? none : <ForumResults query={query} library={forumLibrary} onImport={importForum} onError={(m) => setToast(m)} onClear={() => setQuery('')} fallback={none} />
+              return route.list === 'trash' || query.startsWith('chords:') || libraryHasMatch ? none : <ForumResults query={query} library={forumLibrary} onImport={importForum} onError={(m) => setToast(m)} onClear={() => setQuery('')} fallback={none} />
             })()}
             editable={userPl ? { onMove: (a, b) => movePlaylistSong(userPl.id, a, b), onRemove: (id) => removeSongs([id]) } : undefined}
             dragIds={wide ? (id) => (multiIds.includes(id) ? multiIds : [id]) : undefined}
@@ -1430,6 +1500,7 @@ export default function App() {
               </button>
             )}
             <span className="grow" />
+            <button className="tools-open" onClick={()=>setDialog('practice')}>Practice</button>
             <div className="tool-group">
               <button
                 className={`btn-icon${user.playlists.some((p) => p.songs.includes(song.id)) ? ' on' : ''}`}
@@ -1535,16 +1606,7 @@ export default function App() {
       ) : (
         wide && (
           <main className="chart-pane empty">
-            <div className="empty-hint">
-              <h2>Pick a song</h2>
-              <p>{lists.live.length.toLocaleString()} chord charts, free to play along with.</p>
-              <p className="keys">
-                <span><kbd>Space</kbd> play</span>
-                <span><kbd>↑</kbd><kbd>↓</kbd> next song</span>
-                <span><kbd>/</kbd> search</span>
-                <span><kbd>?</kbd> shortcuts</span>
-              </p>
-            </div>
+            {home}
           </main>
         )
       )}
@@ -1571,6 +1633,48 @@ export default function App() {
             )}
           </aside>
         </>
+      )}
+      {dialog && Object.hasOwn(tools,dialog) && (
+        <Sheet onClose={closeTool} title={dialog==='stage' && session ? session.name : dialog==='sheets' && song ? song.title : tools[dialog as Tool]}>
+          {dialog==='practice' && song && <PracticeMenu open={openTool} share={()=>{
+            setSession({name:song.title,songs:[forBand(song)],settings});setDialog('band')
+          }}/>}
+          {dialog==='band' && session && <BandLinks {...session}/>}
+          {dialog==='stage' && session && <Stage key={session.songs[0].id} session={session} start={stageStart} save={!received?undefined:async()=>{
+            const {ids,apply}=prepareImport(session.songs,session.songs.length>1 ? session.name : undefined)
+            const shared=session.settings
+            const before=location.hash
+            try {
+              await saveData(u=>{
+                const next=apply(u)
+                if(!shared)return next
+                return {...next,songPrefs:{...next.songPrefs,[ids[0]]:{tempo:shared.tempo,transpose:shared.transpose,repeats:shared.repeats,style:shared.style}}}
+              })
+            }catch{setToast('Could not save this set. Check free space and try again.');return}
+            if(location.hash!==before)return
+            setReceived(false);setSession(null);setDialog(null);setQuery('')
+            const list=getState().user.playlists.find(p=>p.songs[0]===ids[0])
+            go({list:list?`pl:${list.id}`:'imported',song:ids[0]},true)
+            setToast(shared?'Chart saved. Reopen this link for the shared mix and practice settings.':'Saved to your library')
+          }}/>}
+          {dialog==='history' && <PracticeLog song={song} onOpen={id=>{const s=songById(id);if(s)start(s,false)}}/>}
+          {dialog==='presets' && <Presets done={text=>{setToast(text);closeTool()}}/>}
+          {dialog==='news' && <p>Share a set with your band, track practice time and explore voicings. Open any song and choose <b>Practice</b>.</p>}
+          {dialog==='find' && <form className="band-preset" onSubmit={e=>{
+            e.preventDefault();if(!progression.trim())return
+            openList('all');setLibraryHidden(false);setQuery(`chords: ${progression.trim()}`);closeTool()
+          }}>
+            <label>Consecutive chords<input style={{display:'block',width:'100%',padding:12,border:'1px solid var(--line)',background:'var(--field)',fontSize:18,borderRadius:8,marginBlock:12}} value={progression} onChange={e=>setProgression(e.target.value)} maxLength={96}/></label>
+            <div>{['Dm7 G7 Cmaj7','Cm7 F7','ii V I'].map(p=><button type="button" key={p} onClick={()=>setProgression(p)}>{p}</button>)}</div>
+            <p className="muted">Separate chords with spaces. Use ii V I to look in every key.</p><button className="btn primary big" type="submit">Search all songs</button></form>}
+          {song && <Suspense fallback={<p>Loading…</p>}>
+            {dialog==='harmony' && <HarmonyLab song={song} settings={settings} onClose={closeTool} onLoop={(first,last)=>{
+              const selected:[number,number]=[first,last];setLoop(selected);closeTool();void player.play(song,{...settings,loop:selected})
+            }}/>}
+            {dialog==='guitar' && <GuitarTrainer song={song} settings={settings} onClose={closeTool}/>}
+            {dialog==='sheets' && <SheetMusic song={song} settings={settings} onPlay={play} onStop={stop} playing={ps.playing} loading={ps.loading}/>}
+          </Suspense>}
+        </Sheet>
       )}
       {dialog === 'about' && song && (
         <Sheet onClose={() => setDialog(null)} title="Player">

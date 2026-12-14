@@ -135,7 +135,8 @@ export const KIT: Partial<Record<Drum, KitPiece>> = {
   },
 }
 
-export const kitFile = (drum: string, layer: number, rr: number) => `/samples/kit/${drum}-${layer}-${rr}.mp3`
+export const kitId = (drum: string, layer: number, rr: number) => `kit/${drum}-${layer}-${rr}`
+export const kitFile = (drum: string, layer: number, rr: number) => `/samples/${kitId(drum, layer, rr)}.mp3`
 
 export const sourcePath = (p: KitPiece, mic: string, name: string) =>
   p.path.replace(/\{mic\}/g, mic).replace('{Mic}', PERC_MIC_SUFFIX[mic] ?? mic).replace('{name}', name)

@@ -1,4 +1,5 @@
-import { readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -20,9 +21,16 @@ function privacyPage(): Plugin {
   }
 }
 
+const samples = readdirSync('public/samples', { recursive: true, encoding: 'utf8' })
+  .filter(file => file.endsWith('.mp3')).sort().map(file => `/samples/${file}`)
+const revision = createHash('sha256')
+for (const path of samples) revision.update(path).update(readFileSync(`public${path}`))
+const sampleCache = `jazz-sounds-${revision.digest('hex').slice(0, 16)}`
+
 export default defineConfig({
   define: {
-    __SAMPLE_COUNT__: readdirSync('public/samples', { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.mp3')).length,
+    __SAMPLES__: JSON.stringify(samples),
+    __SAMPLE_CACHE__: JSON.stringify(sampleCache),
   },
   plugins: [
     react(),
@@ -50,16 +58,15 @@ export default defineConfig({
       workbox: {
         skipWaiting: true,
         clientsClaim: true,
-        // Keep unlayered instrument files too. The new worker can take over an open tab
-        // still running the previous player, which requests those URLs until reload.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'data/library.json', 'samples/**/*.mp3'],
+        // SoundProgress warms the runtime cache only when playback is not fetching.
+        globPatterns: ['**/*.{js,css,html,mjs,svg,png,woff2}', 'data/library.json'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/samples\//, /^\/data\//, /^\/api\//, /^\/privacy/],
         runtimeCaching: [
           {
             urlPattern: /\/samples\/.*\.mp3$/,
             handler: 'CacheFirst',
-            options: { cacheName: 'samples', expiration: { maxEntries: 400 } },
+            options: { cacheName: sampleCache },
           },
         ],
       },

@@ -1,72 +1,47 @@
 import { useEffect, useState } from 'react'
-import { player } from '../audio/engine'
+import { fetchingSounds, player } from '../audio/engine'
 
-declare const __SAMPLE_COUNT__: number
+declare const __SAMPLES__: string[]
+declare const __SAMPLE_CACHE__: string
 
-// Workbox writes one entry per recording during install. Count completed files
-// in the precache, including those kept from an earlier version of Jazzbook.
-async function savedSounds() {
-  const name = (await caches.keys()).find(key => key.startsWith('workbox-precache-'))
-  if (!name) return 0
-  const files = new Set<string>()
-  for (const request of await (await caches.open(name)).keys()) {
-    const path = new URL(request.url).pathname
-    if (path.startsWith('/samples/') && path.endsWith('.mp3')) files.add(path)
+// One low-priority request at a time, via the same CacheFirst route the player
+// uses. No install-time audio requests, and no competing queue during playback.
+async function warmSounds(signal: AbortSignal) {
+  await navigator.serviceWorker.register('/sw.js')
+  await navigator.serviceWorker.ready
+  while (!signal.aborted && !navigator.serviceWorker.controller) await pause(500)
+  if (signal.aborted || !('caches' in window)) return
+  const cache = await caches.open(__SAMPLE_CACHE__)
+  const saved = new Set((await cache.keys()).map(req => new URL(req.url).pathname))
+  for (const url of __SAMPLES__) {
+    if (saved.has(url)) continue
+    while (!signal.aborted && (fetchingSounds() || player.loading)) await pause(500)
+    if (signal.aborted) return
+    const response = await fetch(url, { priority: 'low', signal })
+    await response.arrayBuffer()
   }
-  return files.size
 }
 
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
 export function SoundProgress() {
-  const [saved, setSaved] = useState<number | null>(null)
   const [loaded, setLoaded] = useState<number | null>(null)
   useEffect(() => player.subscribe((_, __, loading) => setLoaded(loading ? player.loaded : null)), [])
   useEffect(() => {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
-    let stopped = false
-    let registration: ServiceWorkerRegistration | undefined
-    let timer: number | undefined
-    let checking = false
-    const update = async () => {
-      if (stopped || checking) return
-      window.clearTimeout(timer)
-      if (!registration?.installing) {
-        setSaved(null)
-        return
-      }
-      try {
-        checking = true
-        const count = await savedSounds()
-        if (stopped) return
-        setSaved(count < __SAMPLE_COUNT__ ? count : null)
-        timer = window.setTimeout(update, 350)
-      } catch {
-        // Storage may be disabled even when service workers are available.
-        setSaved(null)
-      } finally {
-        checking = false
-      }
-    }
-    function register() {
-      navigator.serviceWorker.register('/sw.js').then(reg => {
-        if (stopped) return
-        registration = reg
-        reg.addEventListener('updatefound', update)
-        void update()
-      }).catch(() => { /* Online playback still works without the offline cache. */ })
-    }
-    if (document.readyState === 'complete') register()
-    else window.addEventListener('load', register, { once: true })
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void warmSounds(controller.signal).catch(() => { /* Online playback still works without storage. */ })
+    }, 2500)
     return () => {
-      stopped = true
       window.clearTimeout(timer)
-      window.removeEventListener('load', register)
-      registration?.removeEventListener('updatefound', update)
+      controller.abort()
     }
   }, [])
 
-  if (loaded === null && saved === null) return null
-  const label = loaded !== null ? 'Loading song sounds' : 'Saving sounds offline'
-  const value = loaded ?? (saved ?? 0) / __SAMPLE_COUNT__
+  if (loaded === null) return null
+  const label = 'Loading song sounds'
+  const value = loaded
   return (
     <div className="sound-progress">
       <span>{label}</span>
