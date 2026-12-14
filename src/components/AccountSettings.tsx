@@ -154,7 +154,7 @@ function SignOutBox({ acc, onCancel }: { acc: AccountState; onCancel: () => void
       <p>
         <b>Sign out of {acc.email || acc.name || 'this account'}</b>
       </p>
-      <p className="muted small">Keep your songs, playlists and favorites on this device, or remove them along with every recording here (recordings are never synced, so they're gone for good). What already synced stays in your account either way.</p>
+      <p className="muted small">Keep your library on this device, or remove it along with recordings, sheet music and practice history. Those three are stored only here and will be lost. Synced changes stay in your account either way.</p>
       {!!acc.unsynced && <p className="account-error">{plural(acc.unsynced, 'change')} on this device {acc.unsynced === 1 ? "hasn't" : "haven't"} synced yet. Removing deletes {acc.unsynced === 1 ? 'it' : 'them'}.</p>}
       {error && <p className="account-error">{error}</p>}
       <div className="account-actions">

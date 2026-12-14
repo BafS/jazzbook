@@ -7,7 +7,7 @@ import './practice.css'
 
 export const tools = {
   practice: 'Practice', presets: 'Set up your band', history: 'Practice history', harmony: 'Harmony', guitar: 'Guitar voicings',
-  sheets: 'Sheet music', band: 'Share with the band', stage: 'Setlist', find: 'Find a progression', news: 'What’s new',
+  sheets: 'Sheet music', band: 'Share with the band', stage: 'Setlist', find: 'Find a progression', news: 'Changelog',
 }
 export type Tool = keyof typeof tools
 const feedback = 'https://github.com/ytkimirti/jazzbook/issues/new?title=Feedback%3A%20&body=I%20was%20trying%20to%E2%80%A6%0A%0A'
@@ -19,7 +19,7 @@ export function PracticeMenu({open, share}: {open:(t:Tool)=>void;share:()=>void}
   </div>
 }
 function PracticeFooter({open}:{open:(t:Tool)=>void}) {
-  return <div className="practice-footer"><a href={feedback} target="_blank" rel="noreferrer" title="Open a GitHub issue draft">Feedback ↗</a><button onClick={()=>open('news')}>What’s new</button></div>
+  return <div className="practice-footer"><a href={feedback} target="_blank" rel="noreferrer" title="Open a GitHub issue draft">Feedback ↗</a><button onClick={()=>open('news')}>{tools.news}</button></div>
 }
 export function QuickStart({recent, songs, start, open}: {recent:string[];songs:Song[];start:(song:Song,play:boolean)=>void;open:(t:Tool)=>void}) {
   const user=useStore(s=>s.user)

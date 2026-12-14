@@ -443,7 +443,7 @@ svg {
   padding-inline: 8px;
   font-size: 13px;
 }
-@container (max-width: 400px) {
+@container (max-width: 440px) {
   .song-reset span { display: none; }
   .chart-toolbar .btn-icon { max-width: 40px; }
 }

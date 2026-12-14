@@ -26,6 +26,12 @@ function useScope() {
 }
 
 const cache = new Map<string, { raw: string | null; entries: Entry[]; unsaved: boolean }>()
+export function removePractice(uid: string) {
+  const key = `jazzbook.practice.v1:${uid}`
+  ls.set(key, null)
+  cache.delete(key)
+  listeners.forEach(fn => fn())
+}
 function read(key: string) {
   const saved = cache.get(key)
   const raw = ls.get(key)
@@ -63,7 +69,7 @@ export function usePracticeTracking(song: Song | undefined, _settings: PlaySetti
       const sample = playback(active, player.song.key)
       flush = () => {
         const delta = sample(ctx.currentTime - player.startTime)
-        if (delta) save(key, id!, delta)
+        if (delta && scope() === key) save(key, id!, delta)
       }
       timer = window.setInterval(flush, 3000)
     }
@@ -84,7 +90,9 @@ export function usePracticeTracking(song: Song | undefined, _settings: PlaySetti
 function useLibrary() {
   useStore(s => s.builtin)
   useStore(s => s.user.songs)
-  return useStore(s => s.user.trash)
+  const trash = useStore(s => s.user.trash)
+  const deleted = useStore(s => s.user.deleted)
+  return useMemo(() => ({ ...trash, ...deleted }), [trash, deleted])
 }
 export function useRecentPractice(): string[] {
   const key = useScope()

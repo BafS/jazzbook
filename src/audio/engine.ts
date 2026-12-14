@@ -797,7 +797,7 @@ function soundJobs(ctx: BaseAudioContext, p: Performance, sequence: Takes) {
       if (!d) continue
       for (let m = d.lo; m <= d.hi; m += 3) for (const take of takes(inst, m)) add(time, sampleId(inst, m, take), inst, m)
     }
-    for (const [drum, piece] of Object.entries(KIT)) {
+    if (p.events.some(e => e.kind === 'drum' && !e.click)) for (const [drum, piece] of Object.entries(KIT)) {
       piece.layers.forEach((names, layer) => names.forEach((_, rr) => add(time, kitId(drum, layer, rr))))
     }
   }

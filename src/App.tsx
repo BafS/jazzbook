@@ -1,5 +1,6 @@
 import { recorder } from './record/recorder'
 import { lazy, Suspense } from 'react'
+import { Changelog } from './components/Changelog'
 import { PracticeMenu, QuickStart, Presets, tools, useKeepAwake, type Tool } from './components/Practice'
 import { PracticeLog, usePracticeTracking, useRecentPractice } from './components/PracticeLog'
 import { BandLinks, readBandLink } from './components/BandLinks'
@@ -689,7 +690,7 @@ export default function App() {
   }
   function forBand(s: Song) {
     const p = user.songPrefs[s.id]
-    return {...s, transpose:p?.transpose??s.transpose,bpm:p?.tempo||s.bpm,repeats:p?.repeats??s.repeats}
+    return {...s, transpose:p?.transpose??s.transpose,bpm:p?.tempo||s.bpm,repeats:p?.repeats??(s.repeats||prefs.play.repeats||3)}
   }
   const sharePlaylist = (p: Playlist) => {
     const { user } = getState()
@@ -1694,7 +1695,7 @@ export default function App() {
       {dialog && Object.hasOwn(tools,dialog) && (
         <Sheet onClose={closeTool} title={dialog==='stage' && session ? session.name : dialog==='sheets' && song ? song.title : tools[dialog as Tool]}>
           {dialog==='practice' && song && <PracticeMenu open={openTool} share={()=>{
-            setSession({name:song.title,songs:[forBand(song)],settings});setDialog('band')
+            setSession({name:song.title,songs:[song],settings});setDialog('band')
           }}/>}
           {dialog==='band' && session && <BandLinks {...session}/>}
           {dialog==='stage' && session && <Stage key={session.songs[0].id} session={session} start={stageStart} save={!received?undefined:async()=>{
@@ -1716,7 +1717,7 @@ export default function App() {
           }}/>}
           {dialog==='history' && <PracticeLog song={song} onOpen={id=>{const s=songById(id);if(s)start(s,false)}}/>}
           {dialog==='presets' && <Presets done={text=>{setToast(text);closeTool()}}/>}
-          {dialog==='news' && <p>Share a set with your band, track practice time and explore voicings. Open any song and choose <b>Practice</b>.</p>}
+          {dialog==='news' && <Changelog/>}
           {dialog==='find' && <form className="band-preset" onSubmit={e=>{
             e.preventDefault();if(!progression.trim())return
             openList('all');setLibraryHidden(false);setQuery(`chords: ${progression.trim()}`);closeTool()

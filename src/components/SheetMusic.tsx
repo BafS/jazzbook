@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
-import { createStore, get, update } from 'idb-keyval'
+import { createStore, delMany, get, keys, update } from 'idb-keyval'
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { effectiveTempo, player, type PlaySettings } from '../audio/engine'
 import { prettyKey, transposeKey } from '../lib/chords'
 import { flag, owner, useAccount } from '../sync/account'
-import type { Song } from '../lib/ireal'
+import { newId, type Song } from '../lib/ireal'
 import './SheetMusic.css'
 
 type Props = { song: Song; settings: PlaySettings; onPlay: () => void; onStop: () => void; playing: boolean; loading: boolean }
 type Attachment = { id: string; name: string; file?: { data: ArrayBuffer; type: string } }
 const store = createStore('jazzbook.sheets', 'attachments')
 
+export async function removeSheets(uid: string) {
+  const prefix = JSON.stringify([uid]).slice(0, -1) + ','
+  const owned = (await keys(store)).filter(k => typeof k === 'string' && k.startsWith(prefix))
+  if (owned.length) await delMany(owned, store)
+}
+
 async function read(file: File): Promise<Attachment> {
-  const base = { name: file.name, id: crypto.randomUUID() }
+  const base = { name: file.name, id: newId() }
   if (!file.size || file.size > 25 * 1024 ** 2) throw Error()
   const signature = String.fromCharCode(...new Uint8Array(await file.slice(0, 8).arrayBuffer()))
   const type = signature.startsWith('%PDF-') ? 'application/pdf' : signature.startsWith('\x89PNG\r\n\x1a\n') ? 'image/png' : signature.startsWith('\xff\xd8\xff') ? 'image/jpeg' : null
@@ -99,7 +105,7 @@ export function SheetMusic(props: Props) {
   const account = useAccount()
   const uid = flag.uid()
   if (account.switching || flag.pending() || (uid && owner.get()?.id !== uid)) return <p>Finish signing in or switching accounts to open sheet music.</p>
-  const scope = JSON.stringify([uid, props.song.id])
+  const scope = JSON.stringify([owner.get()?.id ?? uid, props.song.id])
   return <Attachments key={scope} scope={scope} {...props} />
 }
 

@@ -5,6 +5,8 @@
 // saved (see ./session), the same with or without a connection.
 import type { Clerk } from '@clerk/clerk-js'
 import { del, get, set } from 'idb-keyval'
+import { removePractice } from '../components/PracticeLog'
+import { removeSheets } from '../components/SheetMusic'
 import { deleteTakes } from '../components/Record'
 import { flushPersist, getState, mergePrefs, setPrefs, setUser, songById, subscribe } from '../state/store'
 import { ACCOUNT_FLAG, flag, getAccount, lastSyncOf, ls, OWNER, owner, profile, requestPersistentStorage, setAccount, type Account, type Profile } from './account'
@@ -315,6 +317,7 @@ function onUser(user: ClerkUser | null) {
  */
 export async function signOut(mode: SignOutMode = 'keep') {
   const uid = flag.uid()
+  const libraryOwner = owner.get()?.id ?? uid
   flag.set(null) // first: no tab syncs while the data changes
   try {
     await serial(() => session.signOut(mode))
@@ -323,7 +326,13 @@ export async function signOut(mode: SignOutMode = 'keep') {
     throw new Error(`Could not remove the data from this device (${(e as Error).message}). Nothing was removed.`)
   }
   showSignedOut()
-  if (mode === 'remove') void deleteTakes(null).catch(() => {})
+  if (mode === 'remove') {
+    void deleteTakes(null).catch(() => {})
+    if (libraryOwner) {
+      removePractice(libraryOwner)
+      await removeSheets(libraryOwner).catch(() => setAccount({ notice: 'Could not remove local sheet music. Clear browser storage on this device to remove it.' }))
+    }
+  }
   ls.set(SIGN_OUT, '1')
   void loadClerk()
     .then(endClerkSession)

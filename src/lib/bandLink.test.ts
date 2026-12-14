@@ -37,3 +37,10 @@ test('short built-in links retain order and current keys without replacing edits
   expect(readBandLink(hash,library)?.songs.map(s=>[s.music,s.transpose])).toEqual([[first.music,3],[second.music,-2]])
   expect(readBandLink(hash,[])).toBeNull()
 })
+
+test('practice overrides stay separate from the chart defaults for Reset', () => {
+  const settings = { ...DEFAULT_SETTINGS, tempo: 88, transpose: 3, repeats: 5 }
+  const saved = readBandLink(bandHash({ ...set, settings }))!
+  expect(saved.settings).toMatchObject({ tempo: 88, transpose: 3, repeats: 5 })
+  expect(saved.songs[0]).toMatchObject({ bpm: 142, transpose: -2, repeats: 2 })
+})

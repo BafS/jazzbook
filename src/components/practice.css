@@ -31,10 +31,10 @@
 .app.narrow .quick-start header button {font-size:13px}
 .app.narrow .quick-songs {margin:0;display:flex;overflow:auto;scrollbar-width:none;scroll-snap-type:x proximity;border:none;background:none;border-radius:0;gap:8px}
 .app.narrow .quick-songs>div {background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:4px 12px 4px 9px;gap:8px;flex:1 0 210px;scroll-snap-align:start}
-.app.narrow .quick-actions {flex-wrap:nowrap;gap:12px;font-size:13px}
+.app.narrow .quick-actions {gap:0 12px;font-size:13px}
 .app.narrow .quick-songs .qs-title {font-size:14px}
 .app.narrow .quick-songs small {font-size:12px}
-@media (max-width:380px){.quick-actions .practice-footer button,.chart-toolbar .tool-group>[aria-label="Memorize mode"]{display:none}.tools-open{padding-inline:3px}}
+@media (max-width:380px){.chart-toolbar .tool-group>[aria-label="Memorize mode"]{display:none}.tools-open{padding-inline:3px}}
 @media (max-height:590px){.app.narrow .quick-start{display:none}.chart-pane.empty{overflow:auto}}
 @media (display-mode:standalone) and (max-width:899px){.app.narrow .library > .brand{display:none}.app.narrow .library > .brand + .topbar{padding-top:calc(14px + env(safe-area-inset-top,0px));flex-shrink:0}}
 .sheet-backdrop:has(.stage) {padding:0}
@@ -101,3 +101,14 @@
 .stage-score .grid { flex: 1; justify-content: space-around; }
 .stage header,.stage footer {flex-shrink:0}
 @media (max-height:420px) { .stage footer {padding:4px} .stage footer button {height:44px} .sheet:has(.stage) .sheet-head {min-height:38px;padding-block:2px} }
+
+.changelog section + section { margin-top: 21px; padding-top: 17px; border-top: 1px solid var(--line) }
+.changelog h4 { margin: 0 0 12px; color: var(--accent); font-size: 15px; font-weight: 600 }
+.changelog ul { list-style: none; padding: 0; margin: 0 }
+.changelog li { line-height: 1.48; font-size: 15px; color: var(--muted) }
+.changelog li + li { margin-top: 13px }
+.changelog strong { display: block; color: var(--text); font-weight: 600 }
+@container (max-width: 340px) {
+  .chart-toolbar .btn-icon { max-width: 36px }
+  .app.narrow .chart-toolbar .tools-open { padding-inline: 3px }
+}
