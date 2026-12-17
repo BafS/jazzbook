@@ -1933,10 +1933,10 @@ svg.bar.repeat-close {
 .diagram-float .diagrams {
   max-width: none;
   margin: 0;
-  grid-template-columns: repeat(auto-fill, minmax(max(96px, 30cqw), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(96px, 30cqw)), 1fr));
 }
 .diagram-float .diagrams:has(.keyboard) {
-  grid-template-columns: repeat(auto-fill, minmax(max(160px, 46cqw), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(160px, 46cqw)), 1fr));
 }
 .diagram-float .diagram-name {
   font-size: clamp(15px, 6cqw, 30px);

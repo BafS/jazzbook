@@ -114,7 +114,7 @@ export function FloatingDiagrams({ single, onDock, children }: { single: boolean
     <div
       ref={ref}
       className={`diagram-float${single ? ' single' : ''}`}
-      role="dialog"
+      role="region"
       aria-label="Chord diagrams"
       style={box ? { left: box.x, top: box.y, width: box.w, height: box.h } : { visibility: 'hidden' }}
     >
